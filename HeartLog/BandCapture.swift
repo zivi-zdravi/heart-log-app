@@ -147,7 +147,7 @@ final class BandCapture: ObservableObject {
     /// and decoding a full day is about 3 MB, and screens ask often.
     private var cache: [String: (bytes: Int, secs: [BandSecond], used: Date)] = [:]
     private let cacheLock = NSLock()
-    private static let cacheDays = 3
+    private static let cacheDays = 2
 
     func load(day: String) -> [BandSecond] {
         let u = url(day)

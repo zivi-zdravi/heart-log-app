@@ -203,4 +203,14 @@ final class PhoneUseTests: XCTestCase {
         XCTAssertEqual(r.asleepMin, 560 - 20 - 20)
         XCTAssertEqual(r.inBedMin, 600)
     }
+
+    func testPhoneUseIgnoresALockLoggedHoursLater() {
+        let m: Int64 = 60_000
+        // Unlocked at bedtime, next lock logged 10.5 hours later after the app was asleep.
+        let ev: [(Int64, String)] = [(0, "unlocked"), (630 * m, "locked")]
+        XCTAssertEqual(PhoneUse.spans(ev), [PhoneUse.Span(start: 0, end: 30 * m)])
+        // Two hours on the phone in the night is still believed.
+        let real: [(Int64, String)] = [(0, "unlocked"), (111 * m, "locked")]
+        XCTAssertEqual(PhoneUse.spans(real), [PhoneUse.Span(start: 0, end: 111 * m)])
+    }
 }

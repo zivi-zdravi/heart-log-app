@@ -283,6 +283,11 @@ enum PhoneUse {
     static let backToSleepMinutes: Double = 20
     /// An unlock with no lock after it is capped at this length.
     static let openEndedCap: Int64 = 30 * 60_000
+    /// An unlock paired with a lock more than this much later is not trusted:
+    /// Zdravlje wasn't running in between to see the phone lock (Nov 25, 2026:
+    /// an unlock at 22:14 met the next logged lock at 08:46 and marked the whole
+    /// night awake). Real night-time phone use has been up to about 2 hours.
+    static let longestTrusted: Int64 = 3 * 60 * 60_000
 
     /// An unlock that's still open when you're looking at the app means you're
     /// on the phone right now, so it runs until now, up to this long.
@@ -299,7 +304,7 @@ enum PhoneUse {
                 if let o = open { out.append(Span(start: o, end: min(t, o + openEndedCap))) }
                 open = t
             } else if type == "locked", let o = open {
-                if t > o { out.append(Span(start: o, end: t)) }
+                if t > o { out.append(Span(start: o, end: t - o > longestTrusted ? o + openEndedCap : t)) }
                 open = nil
             }
         }
