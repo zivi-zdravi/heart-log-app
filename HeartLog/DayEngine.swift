@@ -163,7 +163,14 @@ final class DayEngine {
             var d = first
             var changed = false
             while d <= start {
-                changed = compute(d, settings: settings) || changed
+                let began = Date()
+                let did = compute(d, settings: settings)
+                changed = did || changed
+                // In the background iOS kills an app that keeps the CPU above
+                // 80% for a minute (cpu_resource_fatal, Nov 21 and 23, 2026),
+                // and doesn't restart it, so the night goes unrecorded. Rest as
+                // long as each day took, keeping a long recalculation near 50%.
+                if did, !PhoneUse.appOnScreen { Thread.sleep(forTimeInterval: min(2, Date().timeIntervalSince(began))) }
                 guard let next = calendar.date(byAdding: .day, value: 1, to: d) else { break }
                 d = next
             }
