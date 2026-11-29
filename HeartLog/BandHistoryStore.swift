@@ -20,14 +20,17 @@ final class BandHistoryStore {
     /// Only nights Zdravlje staged itself.
     var own: [String: BandDay] { lock.lock(); defer { lock.unlock() }; return data.own ?? [:] }
 
-    func setOwn(_ d: BandDay) {
+    /// Saves a night Zdravlje staged. Returns false when it was already saved as is.
+    @discardableResult
+    func setOwn(_ d: BandDay) -> Bool {
         lock.lock()
         var o = data.own ?? [:]
-        guard o[d.day] != d else { lock.unlock(); return }
+        guard o[d.day] != d else { lock.unlock(); return false }
         o[d.day] = d
         data.own = o
         JSONFile.write(data, to: Self.url)
         lock.unlock()
+        return true
     }
 
     func day(_ key: String) -> BandDay? {

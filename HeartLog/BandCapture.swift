@@ -50,6 +50,7 @@ final class BandCapture: ObservableObject {
         var r = s
         r.t -= Int64(offset)
         queue.async {
+            self.newestQueued = max(self.newestQueued, r.t)
             self.pending.append(r)
             if self.pending.count >= 600 { self.flush(stage: false) }
             self.scheduleFlush()
@@ -94,6 +95,11 @@ final class BandCapture: ObservableObject {
     // MARK: Storage
 
     private var touched: Set<String> = []
+    /// Finished days that got late seconds since the last staging.
+    private var lateDays: Set<String> = []
+    /// Phone time of the newest second added (capture queue only).
+    private var newestQueued: Int64 = 0
+    private var lastStage = Date.distantPast
 
     private func flush(stage: Bool) {
         if !pending.isEmpty {
@@ -114,18 +120,58 @@ final class BandCapture: ObservableObject {
             prune()
             // Seconds for a day that's already finished (a walk without the
             // phone, synced after midnight) change its strain and calories.
+            // Recalculated once at staging, not on every write.
             let today = dayKey(Int64(Date().timeIntervalSince1970))
-            if let earliest = byDay.keys.filter({ $0 < today }).min() { DayEngine.shared.invalidate(from: earliest) }
+            lateDays.formUnion(byDay.keys.filter { $0 < today })
         }
-        if stage, !touched.isEmpty {
-            let days = touched
-            touched.removeAll()
-            stageNights(touching: days)
+        guard stage, !touched.isEmpty || !lateDays.isEmpty else { return }
+        // While catching up on hours of history, stage at most every 5 minutes;
+        // each staging makes the app recalculate days.
+        let behind = Int64(Date().timeIntervalSince1970) - newestQueued > 20 * 60
+        if behind, Date().timeIntervalSince(lastStage) < 5 * 60 {
+            scheduleFlush()
+            return
         }
+        lastStage = Date()
+        let days = touched
+        touched.removeAll()
+        let late = lateDays
+        lateDays.removeAll()
+        let changed = stageNights(touching: days)
+        if let earliest = (Array(late) + changed).min() { DayEngine.shared.invalidate(from: earliest) }
     }
 
+    // MARK: Read cache
+
+    /// Recently read day files, reused while the file hasn't grown. Reading
+    /// and decoding a full day is about 3 MB, and screens ask often.
+    private var cache: [String: (bytes: Int, secs: [BandSecond], used: Date)] = [:]
+    private let cacheLock = NSLock()
+    private static let cacheDays = 3
+
     func load(day: String) -> [BandSecond] {
-        guard let d = try? Data(contentsOf: url(day)) else { return [] }
+        let u = url(day)
+        let size = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int) ?? nil
+        guard let size else { return [] }
+        cacheLock.lock()
+        if let c = cache[day], c.bytes == size {
+            cache[day]?.used = Date()
+            cacheLock.unlock()
+            return c.secs
+        }
+        cacheLock.unlock()
+        let secs = decode(u)
+        cacheLock.lock()
+        cache[day] = (size, secs, Date())
+        if cache.count > Self.cacheDays, let oldest = cache.min(by: { $0.value.used < $1.value.used })?.key {
+            cache[oldest] = nil
+        }
+        cacheLock.unlock()
+        return secs
+    }
+
+    private func decode(_ u: URL) -> [BandSecond] {
+        guard let d = try? Data(contentsOf: u) else { return [] }
         let b = [UInt8](d)
         var out: [BandSecond] = []
         out.reserveCapacity(b.count / BandSecond.size)
@@ -159,7 +205,9 @@ final class BandCapture: ObservableObject {
         return BandNight.tidy(raw.filter { $0.t >= from && $0.t < to })
     }
 
-    private func stageNights(touching days: Set<String>) {
+    /// Stages the nights around these days. Returns the day keys whose night changed.
+    @discardableResult
+    private func stageNights(touching days: Set<String>) -> [String] {
         let cal = Calendar.current
         var wakeDays: Set<Date> = []
         for key in days {
@@ -168,20 +216,20 @@ final class BandCapture: ObservableObject {
             wakeDays.insert(start)
             if let next = cal.date(byAdding: .day, value: 1, to: start) { wakeDays.insert(next) }
         }
-        var changed = false
+        var changedKeys: [String] = []
         for wake in wakeDays.sorted() {
             let secs = nightSeconds(wakeDay: wake)
             guard secs.count >= 3600, let stages = BandNight.stages(secs) else { continue }
             let key = DayEngine.shared.key(wake)
-            BandHistoryStore.shared.setOwn(BandDay(day: key, source: "zdravlje", stages: stages))
-            changed = true
+            if BandHistoryStore.shared.setOwn(BandDay(day: key, source: "zdravlje", stages: stages)) { changedKeys.append(key) }
         }
+        let changed = !changedKeys.isEmpty
         let todayCount = load(day: dayKey(Int64(Date().timeIntervalSince1970))).count
         DispatchQueue.main.async {
             self.secondsToday = todayCount
             if changed { self.lastStaged = Date() }
         }
-        if changed { DayEngine.shared.invalidateAll() }
+        return changedKeys
     }
 
     /// Band-counted steps for a local calendar day, and how many minutes of records it had.
@@ -217,7 +265,7 @@ final class BandCapture: ObservableObject {
             for i in 0..<days {
                 if let d = cal.date(byAdding: .day, value: -i, to: today) { keys.insert(self.dayKey(Int64(d.timeIntervalSince1970) + 43_200)) }
             }
-            self.stageNights(touching: keys)
+            if let earliest = self.stageNights(touching: keys).min() { DayEngine.shared.invalidate(from: earliest) }
         }
     }
 }

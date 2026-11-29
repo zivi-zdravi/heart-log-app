@@ -94,7 +94,7 @@ enum Overrides {
 /// earlier days come from WHOOP history. Finished days are cached in days.json.
 final class DayEngine {
     static let shared = DayEngine()
-    static let version = 7
+    static let version = 8
 
     private struct Cache: Codable {
         var fingerprint = ""
@@ -185,10 +185,14 @@ final class DayEngine {
         let s0 = ms(start)
         let dayEnd = ms(calendar.date(byAdding: .day, value: 1, to: start) ?? start)
         let finished = now > dayEnd + hour
-        let samples = Store.shared.readSamples(from: s0 - 6 * hour, to: min(dayEnd, now))
-        let daytime = Store.shared.readDaySamples(from: s0, to: min(dayEnd, now))
+        let live = Store.shared.readSamples(from: s0 - 6 * hour, to: min(dayEnd, now))
+        // The band's own record fills whatever the live stream missed, night
+        // included, so HRV, resting heart rate and recovery survive a quiet night.
+        let band = BandCapture.shared.seconds(from: (s0 - 6 * hour) / 1000, to: (min(dayEnd, now) + 999) / 1000)
+        let samples = HRFill.merge(live: live, band: band).filter { $0.t >= s0 - 6 * hour && $0.t < min(dayEnd, now) }
+        let daytime = samples.filter { $0.t >= s0 }
         var r = DayRecord(day: k, source: "none")
-        if samples.count >= 600 || daytime.count >= 600 {
+        if samples.count >= 600 {
             r = calculate(k, start: start, s0: s0, dayEnd: min(dayEnd, now), samples: samples, daytime: daytime, settings: settings)
         }
         if finished {

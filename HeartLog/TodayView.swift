@@ -27,8 +27,8 @@ struct DaySummary {
         let zones = Metrics.zoneSeconds(samples, bounds)
         s.strain = Metrics.strain(zoneSeconds: zones)
         let hour: Int64 = 3_600_000
-        s.hrv = Metrics.hrv(live.filter { $0.t >= start + 2 * hour && $0.t < start + 6 * hour })
-        s.resting = Metrics.restingHR(live.filter { $0.t < start + 8 * hour })
+        s.hrv = Metrics.hrv(samples.filter { $0.t >= start + 2 * hour && $0.t < start + 6 * hour })
+        s.resting = Metrics.restingHR(samples.filter { $0.t < start + 8 * hour })
         s.coverage = zones.reduce(0, +) * 1000 / Double(end - start)
         if let body = settings.body {
             s.calories = Metrics.calories(samples, body: body, bounds: bounds, elapsedMinutes: Double(end - start) / 60_000)
@@ -55,8 +55,8 @@ struct TodayView: View {
     @State private var asking = false
     @ObservedObject private var nav = AppNav.shared
     private var day: Date { nav.day }
-    @State private var summary = DaySummary()
-    @State private var record: DayRecord?
+    @State private var summary = TodayMemo.summary[Calendar.current.startOfDay(for: Date())] ?? DaySummary()
+    @State private var record: DayRecord? = TodayMemo.record[Calendar.current.startOfDay(for: Date())]
     private let refresh = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     private var isToday: Bool { Calendar.current.isDateInToday(day) }
@@ -134,9 +134,14 @@ struct TodayView: View {
             DaySummary.compute(day: d, settings: st, activities: list)
         }.value
         let r = await DayLoader.load(d)
+        // A recalculation in progress can come back empty; keep what was showing.
+        let key = Calendar.current.startOfDay(for: d)
+        let keep = !result.hasData && TodayMemo.summary[key]?.hasData == true
+        if !keep { TodayMemo.summary[key] = result }
+        if let r { TodayMemo.record[key] = r }
         if d == day {
-            summary = result
-            record = r
+            summary = TodayMemo.summary[key] ?? result
+            record = r ?? TodayMemo.record[key]
         }
         await steps.load(day: d)
     }
@@ -448,4 +453,11 @@ enum LiveGap {
         if charging { return "No heart rate for \(span) (on the charger)" }
         return "No heart rate for \(span)" + (reconnecting ? ", reconnecting" : "")
     }
+}
+
+/// The last values Today showed for each day, so switching tabs or a slow
+/// recalculation doesn't blank the screen.
+enum TodayMemo {
+    static var summary: [Date: DaySummary] = [:]
+    static var record: [Date: DayRecord] = [:]
 }
