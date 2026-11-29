@@ -120,6 +120,13 @@ struct TodayView: View {
         .sheet(isPresented: $asking) { AskView(range: .week, topic: .today) }
         .onAppear { Task { await reload() } }
         .onReceive(refresh) { _ in
+            // SwiftUI timers keep firing while the band keeps the app awake in
+            // the background; recalculating a screen nobody sees every minute,
+            // all night, was most of Zdravlje's background battery use.
+            guard isToday, UIApplication.shared.applicationState == .active else { return }
+            Task { await reload() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if isToday { Task { await reload() } }
         }
         .onReceive(acts.$all.dropFirst()) { _ in Task { await reload() } }
