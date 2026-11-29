@@ -185,11 +185,11 @@ final class DayEngine {
         let s0 = ms(start)
         let dayEnd = ms(calendar.date(byAdding: .day, value: 1, to: start) ?? start)
         let finished = now > dayEnd + hour
-        let live = Store.shared.readSamples(from: s0 - 6 * hour, to: min(dayEnd, now))
+        let liveSamples = Store.shared.readSamples(from: s0 - 6 * hour, to: min(dayEnd, now))
         // The band's own record fills whatever the live stream missed, night
         // included, so HRV, resting heart rate and recovery survive a quiet night.
         let band = BandCapture.shared.seconds(from: (s0 - 6 * hour) / 1000, to: (min(dayEnd, now) + 999) / 1000)
-        let samples = HRFill.merge(live: live, band: band).filter { $0.t >= s0 - 6 * hour && $0.t < min(dayEnd, now) }
+        let samples = HRFill.merge(live: liveSamples, band: band).filter { $0.t >= s0 - 6 * hour && $0.t < min(dayEnd, now) }
         let daytime = samples.filter { $0.t >= s0 }
         var r = DayRecord(day: k, source: "none")
         if samples.count >= 600 {
