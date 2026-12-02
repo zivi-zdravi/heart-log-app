@@ -7,6 +7,7 @@ final class NotifyTests: XCTestCase {
         XCTAssertEqual(s.lowBatteryAt, 20)
         XCTAssertEqual(s.charger, .off)
         XCTAssertEqual(s.goneQuiet, .phone)
+        XCTAssertEqual(s.bluetoothOff, .phone)
         XCTAssertEqual(s.alarmNotSaved, .phone)
         XCTAssertEqual(s.noAlarmCheckIn, .off)
         XCTAssertEqual(s.windDown, .band)

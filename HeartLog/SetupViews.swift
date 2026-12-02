@@ -365,7 +365,7 @@ struct SetupFlow: View {
         settings.value = s
         if !notificationsOn {
             NotifyStore.shared.change { n in
-                n.lowBattery = .off; n.charger = .off; n.goneQuiet = .off; n.alarmNotSaved = .off; n.noAlarmCheckIn = .off
+                n.lowBattery = .off; n.charger = .off; n.goneQuiet = .off; n.bluetoothOff = .off; n.alarmNotSaved = .off; n.noAlarmCheckIn = .off
                 n.windDown = .off; n.stepGoal = .off; n.possibleActivity = .off; n.water = .off; n.breathingHigh = .off
             }
         }

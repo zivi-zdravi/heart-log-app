@@ -49,6 +49,7 @@ final class NotifyEngine {
 
     private let center = UNUserNotificationCenter.current()
     private static let quietID = "gone-quiet"
+    private static let bluetoothID = "bluetooth-off"
     private var lastQuietReschedule = Date.distantPast
     private var lastSteps = Date.distantPast
     private var lastActivityScan = Date.distantPast
@@ -71,6 +72,7 @@ final class NotifyEngine {
     func settingsChanged(from old: NotifySettings, to new: NotifySettings) {
         if new.anyPhone && !old.anyPhone { requestPermissionIfNeeded() }
         if !new.goneQuiet.toPhone { center.removePendingNotificationRequests(withIdentifiers: [Self.quietID]) }
+        if !new.bluetoothOff.toPhone { center.removePendingNotificationRequests(withIdentifiers: [Self.bluetoothID]) }
         if new.charger != old.charger { BandLink.shared.eventsNeedChanged() }
         if new.stepGoalCount != old.stepGoalCount { NotifyStore.shared.changeState { $0.stepGoalDay = nil } }
         windDownToday = nil
@@ -118,6 +120,28 @@ final class NotifyEngine {
         c.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(60, fire.timeIntervalSinceNow), repeats: false)
         center.add(UNNotificationRequest(identifier: Self.quietID, content: c, trigger: trigger))
+    }
+
+    // MARK: Bluetooth off
+
+    /// Bluetooth was switched off while recording. Warn after 5 minutes, so a
+    /// quick off and on (to free another device) never alerts. iOS delivers it
+    /// even when Zdravlje is suspended; turning Bluetooth back on cancels it.
+    func bluetoothWentOff() {
+        guard settings.bluetoothOff.toPhone else { return }
+        let off = Date()
+        var fire = off.addingTimeInterval(5 * 60)
+        if isQuiet(fire), let end = quietEnd(after: fire) { fire = end }
+        let c = UNMutableNotificationContent()
+        c.title = "Bluetooth is off"
+        c.body = "Bluetooth has been off since \(off.formatted(date: .omitted, time: .shortened)), so Zdravlje can't hear the band. Turn it back on in Control Center. The band keeps recording and catches up."
+        c.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(60, fire.timeIntervalSinceNow), repeats: false)
+        center.add(UNNotificationRequest(identifier: Self.bluetoothID, content: c, trigger: trigger))
+    }
+
+    func bluetoothBackOn() {
+        center.removePendingNotificationRequests(withIdentifiers: [Self.bluetoothID])
     }
 
     /// You stopped recording on purpose: nothing to warn about.

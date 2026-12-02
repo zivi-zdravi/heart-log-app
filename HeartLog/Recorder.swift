@@ -283,7 +283,13 @@ extension Recorder: CBCentralManagerDelegate {
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         log("bluetooth_state", String(central.state.rawValue))
-        if central.state == .poweredOn { resume() } else if recording { status = "Bluetooth is off" }
+        if central.state == .poweredOn {
+            NotifyEngine.shared.bluetoothBackOn()
+            resume()
+        } else if recording {
+            status = "Bluetooth is off"
+            if central.state == .poweredOff { NotifyEngine.shared.bluetoothWentOff() }
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover p: CBPeripheral,
