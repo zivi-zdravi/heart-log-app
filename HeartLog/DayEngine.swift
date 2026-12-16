@@ -94,7 +94,7 @@ enum Overrides {
 /// earlier days come from WHOOP history. Finished days are cached in days.json.
 final class DayEngine {
     static let shared = DayEngine()
-    static let version = 9
+    static let version = 10
 
     private struct Cache: Codable {
         var fingerprint = ""
@@ -214,18 +214,25 @@ final class DayEngine {
         let hour: Int64 = 3_600_000
         var r = DayRecord(day: k, source: "app")
         let night = samples.filter { $0.t < s0 + 14 * hour }
-        if let o = Overrides.all()[k] {
+        let manual = Overrides.all()[k]
+        // Band stages when the band handed its record over; otherwise rough
+        // stages from the live heart rate alone (saved as source "live").
+        var nightStages = BandHistoryStore.shared.day(k)?.stages
+        if (nightStages ?? []).isEmpty || BandHistoryStore.shared.own[k]?.source == LiveStages.source {
+            nightStages = LiveStages.night(k, night: night, window: manual.map { (onset: $0.onset, wake: $0.wake) }, now: Store.nowMs())
+        }
+        if let o = manual {
             var p = SleepMath.period(night, onset: o.onset, wake: o.wake)
             // With band stages, your times trim the stages, so asleep time
             // still leaves out the wake-ups the band saw.
-            if let raw = BandHistoryStore.shared.day(k)?.stages,
+            if let raw = nightStages,
                case let st = StageMath.clip(PhoneUse.apply(PhoneUse.read(from: s0 - 6 * hour, to: s0 + 14 * hour), to: raw), onset: o.onset, wake: o.wake),
                let w = StageMath.night(st) {
                 p.asleepMin = w.asleepMin
                 p.inBedMin = w.inBedMin
             }
             r.sleep = p
-        } else if let raw = BandHistoryStore.shared.day(k)?.stages,
+        } else if let raw = nightStages,
                   case let st = PhoneUse.apply(PhoneUse.read(from: s0 - 6 * hour, to: s0 + 14 * hour), to: raw),
                   let w = StageMath.night(st) {
             // Band stages include movement, so they place bedtime and wake time

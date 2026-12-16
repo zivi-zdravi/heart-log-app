@@ -481,7 +481,7 @@ struct AboutView: View {
 
     /// Phase 1: what Zdravlje has heard of the band's history.
     private var downloadSummary: String {
-        let nights = BandHistoryStore.shared.own.count
+        let nights = BandHistoryStore.shared.own.values.filter { $0.source != LiveStages.source }.count
         guard let last = capture.lastData else {
             return nights == 0 ? "Listening, nothing yet" : "\(nights) night\(nights == 1 ? "" : "s") staged"
         }
@@ -533,6 +533,7 @@ struct AboutView: View {
             if !sessions.isEmpty {
                 Section {
                     NavigationLink("Recording reports") { RecordingReportsView() }
+                    NavigationLink("Stage check") { StageCheckView() }
                 }
             }
             Section {
@@ -547,6 +548,34 @@ struct AboutView: View {
                 .background(Theme.bg).ignoresSafeArea()
         }
         .onAppear { sessions = Store.shared.sessions() }
+    }
+}
+
+/// Compares heart-rate-only stages with the band's own stages on the same nights.
+struct StageCheckView: View {
+    @State private var report = "Calculating"
+    @State private var copied = false
+
+    var body: some View {
+        List {
+            Section {
+                Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                Button(copied ? "Copied" : "Copy report") {
+                    UIPasteboard.general.string = report
+                    copied = true
+                }
+            } footer: {
+                Text("Works out each band-measured night again from the live heart rate alone and shows how closely it matches. Nothing is saved or changed.")
+            }
+        }
+        .settingsPage("Stage check")
+        .onAppear {
+            guard report == "Calculating" else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let text = LiveStages.comparisonReport()
+                DispatchQueue.main.async { report = text }
+            }
+        }
     }
 }
 

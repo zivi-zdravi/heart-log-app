@@ -145,6 +145,11 @@ struct SleepView: View {
             return "This night comes from your WHOOP history, so it shows WHOOP's own numbers."
         }
         if stages != nil {
+            if band?.source == LiveStages.source {
+                let onPhone = adjusted != nil ? " You set this night's bedtime and wake time yourself, so time outside them counts as awake."
+                    : phone.isEmpty ? "" : " Time you spent on your phone counts as awake."
+                return "Rough estimate: the band isn't handing over its own record, so these stages come from your live heart rate and beat timing alone, without movement. They're rougher than band-measured nights, especially for short wake-ups. Scores are estimates.\(onPhone)"
+            }
             let from = band?.source == "openstrap" ? " This night's stages were imported from OpenStrap, and its bedtime and wake time come from them."
                 : band?.source == "zdravlje" ? " Zdravlje worked out this night's stages itself from the band's own record, and its bedtime and wake time come from them." : ""
             let onPhone = adjusted != nil ? " You set this night's bedtime and wake time yourself, so time outside them counts as awake."
