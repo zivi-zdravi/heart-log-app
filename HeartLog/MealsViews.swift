@@ -229,6 +229,7 @@ struct GoalView: View {
     @State private var manual = 2000
     @State private var goal: MealStore.Goal?
     @State private var askPast = false
+    @State private var pickStart = false
 
     private var shown: Int { automatic ? (goal?.calories ?? manual) : manual }
 
@@ -274,11 +275,15 @@ struct GoalView: View {
                     }
                     Button(firstTime ? "Start logging" : "Save") { trySave() }.buttonStyle(TintButton(color: Theme.green)).padding(.top, 8)
                         .confirmationDialog("Change your goal?", isPresented: $askPast, titleVisibility: .visible) {
-                            Button("From today on") { Task { await save(past: false) } }
-                            Button("Also change past days") { Task { await save(past: true) } }
+                            Button("From today on") { Task { await save(from: nil) } }
+                            Button("Starting from a date…") { pickStart = true }
+                            Button("Also change all past days") { Task { await save(from: "") } }
                             Button("Cancel", role: .cancel) {}
                         } message: {
                             Text("From today on keeps your history judged against the goals you had then.")
+                        }
+                        .sheet(isPresented: $pickStart) {
+                            GoalStartSheet { d in Task { await save(from: d.map { DayEngine.shared.key($0) } ?? "") } }
                         }
                 }
                 .padding(20)
@@ -350,11 +355,12 @@ struct GoalView: View {
         }
     }
 
-    /// Past days keep the goals they had unless "Also change past days" was chosen.
-    private func save(past: Bool) async {
+    /// Past days keep the goals they had, except from `from` on
+    /// ("" for all past days; nil for today on only).
+    private func save(from: String?) async {
         await GoalHistory.freezePast()
         store.settings = edited
-        if past { await GoalHistory.applyToPast() }
+        if let from { await GoalHistory.apply(from: from) }
         dismiss()
     }
 }

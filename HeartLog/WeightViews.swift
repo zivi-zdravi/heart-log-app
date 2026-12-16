@@ -299,6 +299,7 @@ struct WeightGoalSheet: View {
     @ObservedObject private var app = SettingsStore.shared
     @State private var text = ""
     @State private var ask = false
+    @State private var pickStart = false
     @State private var problem = ""
 
     private var m: Bool { app.value.metric }
@@ -329,10 +330,16 @@ struct WeightGoalSheet: View {
             }
             .confirmationDialog("Change your goal?", isPresented: $ask, titleVisibility: .visible) {
                 Button("From today on") { save(past: false) }
-                Button("Also change past days") { save(past: true) }
+                Button("Starting from a date…") { pickStart = true }
+                Button("Also change all past days") { save(past: true) }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("From today on keeps your history judged against the goal you had then.")
+            }
+            .sheet(isPresented: $pickStart) {
+                GoalStartSheet { d in
+                    if let d { save(from: DayEngine.shared.key(d)) } else { save(past: true) }
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -348,6 +355,13 @@ struct WeightGoalSheet: View {
             return
         }
         if store.data.weightGoals.isEmpty { save(past: true) } else { ask = true }
+    }
+
+    /// From a chosen day on; days before it keep their goal.
+    private func save(from day: String) {
+        guard let kg else { return }
+        store.change { $0.setWeightGoal(kg, from: day, past: false) }
+        dismiss()
     }
 
     private func save(past: Bool) {

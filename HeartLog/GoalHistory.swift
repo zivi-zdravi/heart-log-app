@@ -90,10 +90,14 @@ enum GoalHistory {
     }
 
     /// "Also change past days": every past logged day takes today's goals.
-    @MainActor static func applyToPast() async {
+    @MainActor static func applyToPast() async { await apply(from: "") }
+
+    /// Past logged days from `from` ("2026-12-12") on take today's goals;
+    /// earlier days keep theirs. "" means every past day.
+    @MainActor static func apply(from: String) async {
         let inputs = GoalInputs.now()
         let today = todayKey
-        let days = loggedDays().filter { $0 < today }
+        let days = loggedDays().filter { $0 < today && $0 >= from }
         let g = await Task.detached(priority: .userInitiated) { inputs.goals() }.value
         lock.lock(); defer { lock.unlock() }
         var d = all()
@@ -118,24 +122,63 @@ enum GoalHistory {
 }
 
 
-/// On a goal screen: changes apply from today on; this offers the past too.
+/// On a goal screen: changes apply from today on; this offers earlier days too.
 struct PastDaysSection: View {
-    @State private var ask = false
-    @State private var done = false
+    @State private var picking = false
+    @State private var done: String?
 
     var body: some View {
         Section {
-            Button(done ? "Past days updated" : "Use these goals for past days too") { ask = true }
-                .foregroundColor(done ? Theme.dim : Theme.blue)
-                .disabled(done)
-                .confirmationDialog("Change past days too?", isPresented: $ask, titleVisibility: .visible) {
-                    Button("Change past days", role: .destructive) { Task { await GoalHistory.applyToPast(); done = true } }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Every past day you logged will be judged against today's goals instead of the ones you had then.")
+            Button(done ?? "Use these goals for earlier days too") { picking = true }
+                .foregroundColor(done == nil ? Theme.blue : Theme.dim)
+                .sheet(isPresented: $picking) {
+                    GoalStartSheet { from in
+                        Task {
+                            await GoalHistory.apply(from: from.map { DayEngine.shared.key($0) } ?? "")
+                            done = from.map { "Applied from \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? "Applied to all past days"
+                        }
+                    }
                 }
         } footer: {
             Text("Changes here apply from today on. Past days keep the goals they had, so your history stays true to what you were aiming for.")
         }
+    }
+}
+
+/// Picks the first day a goal change should count from: a date, or every past day.
+struct GoalStartSheet: View {
+    /// The chosen first day, or nil for all past days.
+    let onPick: (Date?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var date = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Days before the one you pick keep the goals they had. Handy when you're catching up on logging, or your diet changed a few days ago.")
+                    .font(.system(size: 14)).foregroundColor(Theme.dim)
+                DatePicker("Starting from", selection: $date, in: ...Date(), displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .tint(Theme.green)
+                Button("Apply from \(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))") {
+                    onPick(Calendar.current.startOfDay(for: date))
+                    dismiss()
+                }
+                .buttonStyle(TintButton(color: Theme.green))
+                Button("All past days instead") {
+                    onPick(nil)
+                    dismiss()
+                }
+                .font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.blue)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .background(Theme.bg.ignoresSafeArea())
+            .navigationTitle("Apply goals from")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .preferredColorScheme(.dark)
     }
 }
