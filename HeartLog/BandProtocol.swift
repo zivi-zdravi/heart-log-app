@@ -367,6 +367,13 @@ enum BandCommand {
         return try build(sequence: sequence, opcode: BandOpcode.historicalDataResult, payload: [0x01] + token, generation: generation)
     }
 
+    /// GET_DATA_RANGE: read-only, reports what the band holds and where its
+    /// read position is. gen5 takes an empty body; gen4 takes [0x00].
+    static func getDataRange(sequence: UInt8, generation: BandGeneration) -> [UInt8] {
+        let body: [UInt8] = generation == .gen5 ? [] : [0x00]
+        return (try? build(sequence: sequence, opcode: BandOpcode.getDataRange, payload: body, generation: generation)) ?? []
+    }
+
     static func abortHistoricalTransmits(sequence: UInt8, generation: BandGeneration) -> [UInt8] {
         (try? build(sequence: sequence, opcode: BandOpcode.abortHistoricalTransmits, payload: [0x00], generation: generation)) ?? []
     }
@@ -469,6 +476,49 @@ struct BandCommandReply {
         let v = UInt32(body[0]) | (UInt32(body[1]) << 8) | (UInt32(body[2]) << 16) | (UInt32(body[3]) << 24)
         // 2020-01-01 to 2040-01-01.
         return (1_577_836_800...2_208_988_800).contains(v) ? v : nil
+    }
+}
+
+/// The band's answer to GET_DATA_RANGE: its flash ring buffer and the times
+/// of the oldest, trimmed-to, read-position and newest records, in the band's
+/// own clock. Layout from OpenStrap's control.dart (reply body, revision 1):
+/// u32 RawOldPage @1, ReadPage @5, WritePage @9, TrimPage @13, WrapCount @17,
+/// TotalPages @21, UsedRecords @25, FreeRecords @29; seconds of oldest @33,
+/// trim @41, read @49, newest @57. Diagnostic only: nothing here is ever
+/// written back to the band.
+struct BandDataRange: Equatable {
+    var readPage: UInt32
+    var writePage: UInt32
+    var trimPage: UInt32
+    var wrapCount: UInt32
+    var totalPages: UInt32
+    var usedRecords: UInt32
+    var oldest: UInt32?
+    var trim: UInt32?
+    var read: UInt32?
+    var newest: UInt32?
+
+    init?(_ reply: BandCommandReply) {
+        let b = reply.body
+        guard reply.opcode == BandOpcode.getDataRange, reply.succeeded, b.count >= 35, b[0] == 1 else { return nil }
+        func u32(_ i: Int) -> UInt32 {
+            UInt32(b[i]) | UInt32(b[i + 1]) << 8 | UInt32(b[i + 2]) << 16 | UInt32(b[i + 3]) << 24
+        }
+        func time(_ i: Int) -> UInt32? {
+            guard b.count >= i + 4 else { return nil }
+            let v = u32(i)
+            return (1_577_836_800...2_208_988_800).contains(v) ? v : nil
+        }
+        readPage = u32(5)
+        writePage = u32(9)
+        trimPage = u32(13)
+        wrapCount = u32(17)
+        totalPages = u32(21)
+        usedRecords = u32(25)
+        oldest = time(33)
+        trim = time(41)
+        read = time(49)
+        newest = time(57)
     }
 }
 

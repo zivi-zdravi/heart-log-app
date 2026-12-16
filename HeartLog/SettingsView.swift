@@ -489,6 +489,13 @@ struct AboutView: View {
         return "Last data \(when), \(nights) night\(nights == 1 ? "" : "s") staged"
     }
 
+    /// A time from the band's own clock, shown in phone time.
+    private func bandTime(_ v: UInt32?) -> String {
+        guard let v else { return "Not reported" }
+        let d = Date(timeIntervalSince1970: Double(Int64(v) - Int64(link.clockOffset ?? 0)))
+        return Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(date: .abbreviated, time: .shortened)
+    }
+
     private var bandSummary: String {
         let days = BandHistoryStore.shared.imported.values
         let st = days.filter { !($0.stages ?? []).isEmpty }.count
@@ -512,6 +519,10 @@ struct AboutView: View {
                 settingsRow("Band download", downloadSummary)
                 if let n = capture.newestRecord {
                     settingsRow("Band data up to", Calendar.current.isDateInToday(n) ? n.formatted(date: .omitted, time: .shortened) : n.formatted(date: .abbreviated, time: .shortened))
+                }
+                if let d = link.dataRange {
+                    settingsRow("Band holds data to", bandTime(d.newest))
+                    settingsRow("Band read position", bandTime(d.read))
                 }
                 BandStepsRow()
                 settingsRow("WHOOP history", whoopSummary)

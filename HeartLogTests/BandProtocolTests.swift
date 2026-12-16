@@ -163,6 +163,34 @@ final class BandProtocolTests: XCTestCase {
         XCTAssertNil(reply(op: BandOpcode.getClock, status: 1, body: [1, 0, 0, 0])?.clockSeconds)
     }
 
+    func testDataRangeReplyReadsPagesAndTimes() {
+        func le(_ v: UInt32) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8(v >> 24)] }
+        let oldest: UInt32 = 1_794_000_000, trim: UInt32 = 1_795_000_000
+        let read: UInt32 = 1_795_100_000, newest: UInt32 = 1_795_300_000
+        var body: [UInt8] = [1]
+        body += le(10) + le(20) + le(30) + le(40) + le(2) + le(4096) + le(777) + le(9000)
+        body += le(oldest) + le(0) + le(trim) + le(0) + le(read) + le(0) + le(newest) + le(0)
+        let r = reply(op: BandOpcode.getDataRange, status: 1, body: body).flatMap(BandDataRange.init)
+        XCTAssertEqual(r?.readPage, 20)
+        XCTAssertEqual(r?.writePage, 30)
+        XCTAssertEqual(r?.trimPage, 40)
+        XCTAssertEqual(r?.wrapCount, 2)
+        XCTAssertEqual(r?.totalPages, 4096)
+        XCTAssertEqual(r?.usedRecords, 777)
+        XCTAssertEqual(r?.oldest, oldest)
+        XCTAssertEqual(r?.trim, trim)
+        XCTAssertEqual(r?.read, read)
+        XCTAssertEqual(r?.newest, newest)
+    }
+
+    func testFailedDataRangeReplyIsIgnored() {
+        XCTAssertNil(reply(op: BandOpcode.getDataRange, status: 2, body: [1] + [UInt8](repeating: 0, count: 64)).flatMap(BandDataRange.init))
+    }
+
+    func testDataRangeCommandIsNotBlocked() {
+        XCTAssertFalse(BandCommand.getDataRange(sequence: 0xA1, generation: .gen5).isEmpty)
+    }
+
     func testCommandFrameIsNotAReply() {
         let f = BandFraming.parseFrame(BandCommand.hello(sequence: 0, generation: .gen5), generation: .gen5)!
         XCTAssertNil(BandCommandReply(f))

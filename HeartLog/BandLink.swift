@@ -45,6 +45,9 @@ final class BandLink: ObservableObject {
         case failed(String)
     }
     @Published private(set) var syncStatus: SyncStatus = .idle
+    /// Diagnostic: the band's last answer to GET_DATA_RANGE (read-only).
+    @Published private(set) var dataRange: BandDataRange?
+    @Published private(set) var dataRangeRead: Date?
 
     /// Recorder supplies its event logger so link activity lands in the session log.
     var log: ((String, String) -> Void)?
@@ -93,6 +96,9 @@ final class BandLink: ObservableObject {
     private var lastSyncAttempt = Date.distantPast
     /// The last download confirmed at least one batch.
     private var lastRunGotData = false
+    /// Diagnostic: everything that arrived on the data channel during this
+    /// download, by kind, so a silent band shows up in the recording report.
+    private var syncFrameCounts: [String: Int] = [:]
     private var lastHandshakeRetry = Date.distantPast
 
     var ready: Bool { state == .answering && writeCharacteristic != nil && peripheral?.state == .connected }
@@ -151,7 +157,7 @@ final class BandLink: ObservableObject {
         if c.uuid == dataUUID {
             guard let r = dataReassembler else { return }
             for frame in r.feed([UInt8](data)) {
-                if syncing { syncFrame(frame) } else if Date() > ignoreReofferUntil { lastForeignData = Date() }
+                if syncing { countSyncFrame(frame); syncFrame(frame) } else if Date() > ignoreReofferUntil { lastForeignData = Date() }
                 guard frame.decodable else { continue }
                 if let sec = BandSecond.decode(frame.inner) {
                     BandCapture.shared.add(sec, offset: clockOffset ?? 0)
@@ -180,6 +186,7 @@ final class BandLink: ObservableObject {
                 state = .answering
                 planAlarm(force: true)
                 enableEventsIfNeeded()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.readDataRange(reason: "connect") }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.downloadIfDue() }
             }
             handler(reply)
@@ -535,13 +542,19 @@ final class BandLink: ObservableObject {
         failedBatches = 0
         lastSyncAttempt = Date()
         syncStatus = .asking
+        syncFrameCounts = [:]
         log?("band_sync", test ? "test start" : "start")
-        send(BandOpcode.enterHighFreqSync, BandCommand.enterHighFreqSync(sequence: sequence, generation: g)) { _ in }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        readDataRange(reason: "before download")
+        // The range read gets its reply before the download starts.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self, self.syncing else { return }
-            self.send(BandOpcode.sendHistoricalData, BandCommand.sendHistoricalData(sequence: self.sequence, generation: g)) { _ in }
+            self.sendLogged(BandOpcode.enterHighFreqSync, BandCommand.enterHighFreqSync(sequence: self.sequence, generation: g), name: "fast sync on")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, self.syncing else { return }
+                self.sendLogged(BandOpcode.sendHistoricalData, BandCommand.sendHistoricalData(sequence: self.sequence, generation: g), name: "history request")
+            }
         }
-        watchSync(seconds: 20, reason: "The band didn't send anything.")
+        watchSync(seconds: 21, reason: "The band didn't send anything.")
     }
 
     private func watchSync(seconds: Double, reason: String) {
@@ -649,6 +662,13 @@ final class BandLink: ObservableObject {
     private func endSync(_ status: SyncStatus) {
         guard syncing else { return }
         syncing = false
+        switch status {
+        case .done(let t): log?("band_sync", "done: \(t)")
+        case .failed(let t): log?("band_sync", "failed: \(t)")
+        default: break
+        }
+        let kinds = syncFrameCounts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+        log?("band_sync", "received on data channel: " + (kinds.isEmpty ? "nothing" : kinds.joined(separator: ", ")))
         if case .failed = status { lastRunGotData = false }
         syncWatch?.cancel()
         syncStatus = status
@@ -668,6 +688,61 @@ final class BandLink: ObservableObject {
         // another app downloading.
         lastForeignData = .distantPast
         ignoreReofferUntil = Date().addingTimeInterval(180)
+    }
+
+    // MARK: Diagnostics
+
+    /// Read-only: asks the band what it holds and where its read position is,
+    /// and logs the answer to the recording report.
+    func readDataRange(reason: String) {
+        guard ready, let g = generation else { return }
+        send(BandOpcode.getDataRange, BandCommand.getDataRange(sequence: sequence, generation: g)) { [weak self] reply in
+            guard let self else { return }
+            guard let r = BandDataRange(reply) else {
+                self.log?("band_sync", "range (\(reason)): status \(reply.status), \(reply.body.count) bytes, unreadable")
+                return
+            }
+            self.dataRange = r
+            self.dataRangeRead = Date()
+            let t: (UInt32?) -> String = { [weak self] v in self?.when(v.map { Int64($0) }) ?? "?" }
+            self.log?("band_sync", "range (\(reason)): oldest \(t(r.oldest)), erased to \(t(r.trim)), read to \(t(r.read)), newest \(t(r.newest))")
+            self.log?("band_sync", "pages: read \(r.readPage), write \(r.writePage), trim \(r.trimPage), wrap \(r.wrapCount), total \(r.totalPages), records \(r.usedRecords)")
+        }
+        noReplyCheck(BandOpcode.getDataRange, name: "range")
+    }
+
+    /// Sends a download command and logs the band's answer, or its silence.
+    private func sendLogged(_ opcode: UInt8, _ frame: [UInt8], name: String) {
+        send(opcode, frame) { [weak self] reply in
+            self?.log?("band_sync", "\(name): status \(reply.status)" + (reply.succeeded ? " (ok)" : " (refused)"))
+        }
+        noReplyCheck(opcode, name: name)
+    }
+
+    private func noReplyCheck(_ opcode: UInt8, name: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.pending.removeValue(forKey: opcode) != nil else { return }
+            self.log?("band_sync", "\(name): no reply")
+        }
+    }
+
+    private func countSyncFrame(_ frame: BandFrame) {
+        let key: String
+        if !frame.valid {
+            key = "damaged"
+        } else if frame.packetType == BandPacketType.metadata {
+            switch BandHistoryMarker(frame.inner) {
+            case .start: key = "batch start"
+            case .end: key = "batch end"
+            case .complete: key = "all done"
+            case nil: key = "marker \(frame.inner.count > 2 ? frame.inner[2] : 0)"
+            }
+        } else if frame.packetType == BandPacketType.historicalData {
+            key = "records v\(frame.inner.count > 1 ? frame.inner[1] : 0)"
+        } else {
+            key = String(format: "type %02x", frame.packetType)
+        }
+        syncFrameCounts[key, default: 0] += 1
     }
 
     // MARK: Sending
