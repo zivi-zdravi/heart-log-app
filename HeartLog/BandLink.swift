@@ -48,6 +48,14 @@ final class BandLink: ObservableObject {
     /// Diagnostic: the band's last answer to GET_DATA_RANGE (read-only).
     @Published private(set) var dataRange: BandDataRange?
     @Published private(set) var dataRangeRead: Date?
+    /// The band answers but sends no stored history (WHOOP firmware 50.43
+    /// holds it back once the membership token on the band expires). Set
+    /// after 3 downloads in a row with nothing at all on the data channel;
+    /// cleared the moment anything arrives. Downloads then retry every 6 hours.
+    @Published private(set) var historyWithheld: Bool = UserDefaults.standard.bool(forKey: "bandHistoryWithheld") {
+        didSet { UserDefaults.standard.set(historyWithheld, forKey: "bandHistoryWithheld") }
+    }
+    private var emptyRuns = 0
 
     /// Recorder supplies its event logger so link activity lands in the session log.
     var log: ((String, String) -> Void)?
@@ -509,6 +517,7 @@ final class BandLink: ObservableObject {
     /// switched on and it's been 30 minutes.
     private func downloadIfDue() {
         guard downloadOn, !syncing, ready else { return }
+        if historyWithheld, Date().timeIntervalSince(lastSyncAttempt) < 6 * 3600 { return }
         // Behind by more than 20 minutes and the last run brought data: go
         // again soon instead of waiting, so the download catches up.
         let catchingUp = lastRunGotData && (BandCapture.shared.behindSeconds ?? 0) > 20 * 60
@@ -669,6 +678,15 @@ final class BandLink: ObservableObject {
         }
         let kinds = syncFrameCounts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
         log?("band_sync", "received on data channel: " + (kinds.isEmpty ? "nothing" : kinds.joined(separator: ", ")))
+        if !testRun {
+            if batches > 0 || !syncFrameCounts.isEmpty {
+                emptyRuns = 0
+                if historyWithheld { historyWithheld = false; log?("band_sync", "history flowing again") }
+            } else if case .failed = status {
+                emptyRuns += 1
+                if emptyRuns >= 3 && !historyWithheld { historyWithheld = true; log?("band_sync", "band is holding back its history") }
+            }
+        }
         if case .failed = status { lastRunGotData = false }
         syncWatch?.cancel()
         syncStatus = status

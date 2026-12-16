@@ -415,7 +415,11 @@ struct SyncLine: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { ctx in
-            if syncing {
+            if link.historyWithheld && !syncing {
+                // Nothing is coming to catch up on, so say nothing here; the
+                // Band screen in Settings explains.
+                EmptyView()
+            } else if syncing {
                 HStack(spacing: 3) {
                     Image(systemName: "arrow.triangle.2.circlepath")
                     Text("Syncing")

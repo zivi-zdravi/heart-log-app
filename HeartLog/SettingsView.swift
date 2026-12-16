@@ -131,13 +131,18 @@ struct BandDetailsView: View {
         case .idle:
             if link.state == .pairingLost { return "The phone lost its pairing with the band. Forget the band in iPhone Settings → Bluetooth, put the band in pairing mode (tap until it flashes blue), then start recording again." }
             if !link.ready { return link.state == .noAnswer ? "The band isn't answering Zdravlje yet. It tries again every 2 minutes, or stop and restart recording." : "Waiting for the band to answer" }
+            if link.historyWithheld { return withheldText }
             if let d = link.lastDownload { return "Last download \(d.formatted(date: .omitted, time: .shortened))" }
             return link.downloadOn ? "Waiting for the next download" : "Not tested yet"
         case .asking: return "Asking the band"
         case .receiving(let n): return "Receiving, \(n.formatted()) seconds"
         case .done(let t): return t
-        case .failed(let t): return t
+        case .failed(let t): return link.historyWithheld ? withheldText : t
         }
+    }
+
+    private var withheldText: String {
+        "The band is holding back its stored history (its WHOOP membership token has run out). Live heart rate, the alarm and double-tap still work, and sleep stages are estimated from heart rate. Zdravlje checks again every 6 hours."
     }
 
     var body: some View {
