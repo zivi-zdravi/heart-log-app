@@ -149,6 +149,7 @@ struct BodySettingsView: View {
                 if shows(.menopause, on: store.settings.menopause) {
                     Toggle(isOn: binding(\.menopause)) { row("Menopause", "Hot flashes, night sweats and more") }
                 }
+                Toggle(isOn: binding(\.weight)) { row("Weight and measurements", "Weekly weigh-ins, waist, hips, arm and thigh") }
                 Toggle(isOn: Binding(get: { doses.data.medicationsOn }, set: { v in doses.change { $0.medicationsOn = v } })) {
                     row("Medications", "Doses, times and reminders")
                 }
@@ -462,6 +463,11 @@ struct BodyLogView: View {
     private var tileItems: [BodyTile] {
         let st = store.data.settings
         var out: [BodyTile] = []
+        if st.weight {
+            out.append(BodyTile(id: "weight", view: AnyView(NavigationLink { WeightView() } label: {
+                tile("scalemass", lilac, "Weight", weightNote)
+            })))
+        }
         if st.bloodPressure {
             out.append(BodyTile(id: "bp", view: AnyView(NavigationLink { BPView() } label: {
                 tile("heart.text.square", Theme.orange, "Blood pressure", bpNote)
@@ -484,6 +490,19 @@ struct BodyLogView: View {
             })))
         }
         return out
+    }
+
+    private var weightNote: String {
+        let ins = store.data.weighIns.filter { $0.kg != nil }
+        guard let last = ins.first, let kg = last.kg else { return "No weigh-ins yet" }
+        let m = SettingsStore.shared.value.metric
+        var s = Units.weight(kg, m)
+        if ins.count >= 2, let first = ins.last?.kg {
+            let d = Units.showWeight(abs(kg - first), m)
+            if d >= 0.05 { s += ", \(Units.one(d)) \(kg < first ? "down" : "up") since you started" }
+        }
+        let date = Date(timeIntervalSince1970: Double(last.time) / 1000)
+        return s + ". Last weighed " + (Calendar.current.isDateInToday(date) ? "today" : date.formatted(.dateTime.weekday(.wide)))
     }
 
     private var bpNote: String {

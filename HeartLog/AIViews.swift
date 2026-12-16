@@ -626,6 +626,7 @@ enum AskContext {
         let bodyData = BodyStore.shared.data
         let shareBP = bodyData.settings.includeInAsk && bodyData.settings.bloodPressure && !bodyData.bp.isEmpty
         let shareCycle = bodyData.settings.includeInAsk && bodyData.settings.cycle && !bodyData.flow.isEmpty
+        let shareWeight = bodyData.settings.includeInAsk && bodyData.settings.weight && !bodyData.weighIns.isEmpty
         let cycleStarts = shareCycle ? CycleMath.starts(bodyData.flow, cal) : []
         let shareSymptoms = bodyData.settings.includeInAsk && bodyData.settings.menopause
             && (!bodyData.events.isEmpty || !bodyData.ratings.isEmpty)
@@ -682,6 +683,20 @@ enum AskContext {
                         return t
                     }
                 if !readings.isEmpty { d["blood_pressure"] = readings }
+            }
+            if shareWeight, let w = bodyData.weighIns.first(where: {
+                HistoryImport.dayKey(Date(timeIntervalSince1970: Double($0.time) / 1000), calendar: cal) == r.day }) {
+                var x: [String: Any] = [:]
+                if let kg = w.kg { x["weight_kg"] = r1(kg); x["weight_lb"] = r1(kg * Units.lbPerKg) }
+                if let v = w.waistCm { x["waist_cm"] = r1(v) }
+                if let v = w.hipsCm { x["hips_cm"] = r1(v) }
+                if let v = w.armCm { x["upper_arm_cm"] = r1(v) }
+                if let v = w.thighCm { x["thigh_cm"] = r1(v) }
+                if let g = bodyData.weightGoal(on: r.day) { x["weight_goal_kg"] = r1(g) }
+                d["weigh_in"] = x
+            }
+            if let g = GoalHistory.saved(r.day) {
+                d["goals_that_day"] = ["calories": g.calories, "protein_g": g.protein, "carbs_g": g.carbs, "fat_g": g.fat, "water_oz": g.waterOz]
             }
             if shareCycle, let date = dayParser.date(from: r.day) {
                 if let f = bodyData.flow[r.day], f > 0 { d["period_flow"] = CycleMath.flowNames[f].lowercased() }

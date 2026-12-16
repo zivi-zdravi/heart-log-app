@@ -120,4 +120,27 @@ final class BodyTests: XCTestCase {
         XCTAssertEqual(BodyMath.suggested(female: nil, age: 30).count, 3)
         XCTAssertEqual(BodyMath.suggested(female: true, age: nil).count, 3)
     }
+
+    func testWeightGoalChangesOnlyGoForward() {
+        var d = BodyData()
+        XCTAssertNil(d.weightGoal(on: "2027-01-10"))
+        d.setWeightGoal(72, from: "2027-01-04", past: false)
+        XCTAssertEqual(d.weightGoal(on: "2027-01-01"), 72)   // before the first goal: the first one
+        d.setWeightGoal(68, from: "2027-02-01", past: false)
+        XCTAssertEqual(d.weightGoal(on: "2027-01-20"), 72)
+        XCTAssertEqual(d.weightGoal(on: "2027-02-01"), 68)
+        d.setWeightGoal(70, from: "2027-03-01", past: true)
+        XCTAssertEqual(d.weightGoal(on: "2027-01-20"), 70)
+        XCTAssertEqual(d.weightGoals.count, 1)
+    }
+
+    func testWeighInsMergeFromBackup() {
+        var a = BodyData()
+        a.saveWeighIn(WeighIn(id: "1", time: 1000, kg: 80))
+        var b = BodyData()
+        b.saveWeighIn(WeighIn(id: "1", time: 1000, kg: 80))
+        b.saveWeighIn(WeighIn(id: "2", time: 2000, kg: nil, waistCm: 88))
+        XCTAssertEqual(a.merge(b), 1)
+        XCTAssertEqual(a.weighIns.map(\.id), ["2", "1"])
+    }
 }

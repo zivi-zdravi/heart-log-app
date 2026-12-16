@@ -11,9 +11,31 @@ struct BPReading: Codable, Equatable, Identifiable {
     var note: String?
 }
 
+/// One weigh-in: weight and any measurements, all optional but at least one.
+/// Stored in kg and cm whatever units are shown.
+struct WeighIn: Codable, Equatable, Identifiable {
+    var id: String
+    var time: Int64
+    var kg: Double?
+    var waistCm: Double?
+    var hipsCm: Double?
+    var armCm: Double?
+    var thighCm: Double?
+
+    var measurementCount: Int { [waistCm, hipsCm, armCm, thighCm].compactMap { $0 }.count }
+}
+
+/// A weight goal and the day it applies from. Earlier days keep the goal
+/// they had; "Also change past days" replaces the whole list.
+struct WeightGoal: Codable, Equatable {
+    var from: String
+    var kg: Double
+}
+
 /// Which body trackers this person uses. Each phone sets its own.
 struct BodySettings: Codable, Equatable {
     var bloodPressure = false
+    var weight = false
     var cycle = false
     var menopause = false
     var symptoms: [String] = BodyMath.defaultSymptoms
@@ -26,6 +48,7 @@ struct BodySettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = BodySettings()
         bloodPressure = try c.decodeIfPresent(Bool.self, forKey: .bloodPressure) ?? d.bloodPressure
+        weight = try c.decodeIfPresent(Bool.self, forKey: .weight) ?? d.weight
         cycle = try c.decodeIfPresent(Bool.self, forKey: .cycle) ?? d.cycle
         menopause = try c.decodeIfPresent(Bool.self, forKey: .menopause) ?? d.menopause
         symptoms = try c.decodeIfPresent([String].self, forKey: .symptoms) ?? d.symptoms
@@ -33,8 +56,8 @@ struct BodySettings: Codable, Equatable {
         includeInAsk = try c.decodeIfPresent(Bool.self, forKey: .includeInAsk) ?? d.includeInAsk
     }
 
-    var anyOn: Bool { bloodPressure || cycle || menopause }
-    var countOn: Int { [bloodPressure, cycle, menopause].filter { $0 }.count }
+    var anyOn: Bool { bloodPressure || weight || cycle || menopause }
+    var countOn: Int { [bloodPressure, weight, cycle, menopause].filter { $0 }.count }
 }
 
 /// One time a symptom happened (a hot flash, a night sweat). The time is kept so it
@@ -55,6 +78,10 @@ struct BodyData: Codable, Equatable {
     var flow: [String: Int] = [:]
     /// Cycle symptoms by day.
     var cycleNotes: [String: [String]] = [:]
+    /// Newest first.
+    var weighIns: [WeighIn] = []
+    /// Oldest first.
+    var weightGoals: [WeightGoal] = []
 
     init() {}
 
@@ -66,6 +93,30 @@ struct BodyData: Codable, Equatable {
         ratings = try c.decodeIfPresent([String: [String: Int]].self, forKey: .ratings) ?? [:]
         flow = try c.decodeIfPresent([String: Int].self, forKey: .flow) ?? [:]
         cycleNotes = try c.decodeIfPresent([String: [String]].self, forKey: .cycleNotes) ?? [:]
+        weighIns = try c.decodeIfPresent([WeighIn].self, forKey: .weighIns) ?? []
+        weightGoals = try c.decodeIfPresent([WeightGoal].self, forKey: .weightGoals) ?? []
+    }
+
+    mutating func saveWeighIn(_ w: WeighIn) {
+        weighIns.removeAll { $0.id == w.id }
+        weighIns.append(w)
+        weighIns.sort { $0.time > $1.time }
+    }
+
+    /// The weight goal on a day ("2026-12-16"): the latest change on or
+    /// before it, or the first one for days before any was set.
+    func weightGoal(on day: String) -> Double? {
+        weightGoals.last { $0.from <= day }?.kg ?? weightGoals.first?.kg
+    }
+
+    /// A new weight goal from `day` on; with `past`, for every day.
+    mutating func setWeightGoal(_ kg: Double, from day: String, past: Bool) {
+        if past || weightGoals.isEmpty {
+            weightGoals = [WeightGoal(from: day, kg: kg)]
+        } else {
+            weightGoals.removeAll { $0.from >= day }
+            weightGoals.append(WeightGoal(from: day, kg: kg))
+        }
     }
 
     mutating func addEvent(_ e: SymptomEvent) {
@@ -104,6 +155,11 @@ struct BodyData: Codable, Equatable {
             added += 1
         }
         for (day, notes) in other.cycleNotes where cycleNotes[day] == nil { cycleNotes[day] = notes }
+        let haveW = Set(weighIns.map(\.id))
+        let newW = other.weighIns.filter { !haveW.contains($0.id) }
+        weighIns = (weighIns + newW).sorted { $0.time > $1.time }
+        added += newW.count
+        if weightGoals.isEmpty { weightGoals = other.weightGoals }
         return added
     }
 }

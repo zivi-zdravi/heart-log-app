@@ -218,7 +218,10 @@ struct ProfileBodyView: View {
     @State private var weight = ""
     @State private var feet = ""
     @State private var inches = ""
+    @State private var cm = ""
     @State private var age = ""
+
+    private var metric: Bool { settings.value.metric }
 
     var body: some View {
         List {
@@ -226,17 +229,34 @@ struct ProfileBodyView: View {
                 labeled("Name") { TextField("Your name", text: $settings.value.profileName).multilineTextAlignment(.trailing) }
                 labeled("Weight") {
                     TextField("0", text: $weight).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 70)
-                    Text("lb").foregroundColor(Theme.dim)
+                    Text(Units.weightUnit(metric)).foregroundColor(Theme.dim)
                 }
-                .onChange(of: weight) { v in settings.value.weightKg = Double(v).map { $0 * 0.45359237 } }
-                labeled("Height") {
-                    TextField("0", text: $feet).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 36)
-                    Text("ft").foregroundColor(Theme.dim)
-                    TextField("0", text: $inches).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 36)
-                    Text("in").foregroundColor(Theme.dim)
+                .onChange(of: weight) { v in
+                    let kg = Units.parse(v).map { Units.kg($0, metric) }
+                    // Only a real change: re-showing the same weight in other units mustn't nudge it.
+                    if let kg, let old = settings.value.weightKg, abs(kg - old) < 0.05 { return }
+                    settings.value.weightKg = kg
                 }
-                .onChange(of: feet) { _ in saveHeight() }
-                .onChange(of: inches) { _ in saveHeight() }
+                if metric {
+                    labeled("Height") {
+                        TextField("0", text: $cm).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 60)
+                        Text("cm").foregroundColor(Theme.dim)
+                    }
+                    .onChange(of: cm) { v in
+                        let new = Units.parse(v).flatMap { $0 > 0 ? $0 : nil }
+                        if let new, let old = settings.value.heightCm, abs(new - old) < 0.5 { return }
+                        settings.value.heightCm = new
+                    }
+                } else {
+                    labeled("Height") {
+                        TextField("0", text: $feet).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 36)
+                        Text("ft").foregroundColor(Theme.dim)
+                        TextField("0", text: $inches).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 36)
+                        Text("in").foregroundColor(Theme.dim)
+                    }
+                    .onChange(of: feet) { _ in saveHeight() }
+                    .onChange(of: inches) { _ in saveHeight() }
+                }
                 labeled("Age") {
                     TextField("0", text: $age).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
                 }
@@ -247,8 +267,21 @@ struct ProfileBodyView: View {
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                Text("Used for calorie estimates. Stays on this phone. Changes save automatically.")
+                Text("Used for calorie estimates. Stays on this phone. Changes save automatically. Logging a weigh-in in the Body log updates your weight here too.")
             }
+            Section {
+                Picker("Units", selection: $settings.value.metric) {
+                    Text("US customary").tag(false)
+                    Text("Metric").tag(true)
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("Units")
+            } footer: {
+                Text(metric ? "Kilograms, centimeters and milliliters for weight, measurements, height and water." : "Pounds, inches and ounces for weight, measurements, height and water.")
+                    + Text(" Food portions keep their own units.")
+            }
+            .onChange(of: settings.value.metric) { _ in fill() }
             Section {
                 Toggle(isOn: $settings.value.serbianGreeting) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -267,15 +300,18 @@ struct ProfileBodyView: View {
             }
         }
         .settingsPage("Profile and body")
-        .onAppear {
-            weight = settings.value.weightKg.map { String(Int(($0 / 0.45359237).rounded())) } ?? ""
-            if let cm = settings.value.heightCm {
-                let total = Int((cm / 2.54).rounded())
-                feet = String(total / 12)
-                inches = String(total % 12)
-            }
-            age = settings.value.age.map { "\($0)" } ?? ""
+        .onAppear(perform: fill)
+    }
+
+    private func fill() {
+        weight = settings.value.weightKg.map { Units.one(Units.showWeight($0, metric)) } ?? ""
+        if let c = settings.value.heightCm {
+            cm = String(Int(c.rounded()))
+            let total = Int((c / 2.54).rounded())
+            feet = String(total / 12)
+            inches = String(total % 12)
         }
+        age = settings.value.age.map { "\($0)" } ?? ""
     }
 
     private func labeled<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
@@ -289,7 +325,9 @@ struct ProfileBodyView: View {
     private func saveHeight() {
         let f = Int(feet) ?? 0
         let i = Int(inches) ?? 0
-        settings.value.heightCm = (f > 0 || i > 0) ? Double(f * 12 + i) * 2.54 : nil
+        let new: Double? = (f > 0 || i > 0) ? Double(f * 12 + i) * 2.54 : nil
+        if let new, let old = settings.value.heightCm, abs(new - old) < 1.3 { return }
+        settings.value.heightCm = new
     }
 }
 
@@ -445,6 +483,11 @@ struct BackupView: View {
                 }
                 if result.deferred.contains("overrides.json"), let o = try BackupArchive.extract(url, name: "overrides.json") {
                     Overrides.merge(o)
+                }
+                if result.deferred.contains(GoalHistory.fileName), let g = try BackupArchive.extract(url, name: GoalHistory.fileName) {
+                    GoalHistory.merge(json: g)
+                } else {
+                    GoalHistory.reload()
                 }
                 let meals = try result.deferred.contains("meals.json") ? BackupArchive.extract(url, name: "meals.json") : nil
                 DayEngine.shared.invalidateAll()

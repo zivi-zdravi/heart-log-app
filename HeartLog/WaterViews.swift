@@ -4,10 +4,14 @@ import SwiftUI
 struct WaterCard: View {
     let key: String
     @ObservedObject private var water = WaterStore.shared
+    @ObservedObject private var app = SettingsStore.shared
     @State private var editingGoal = false
 
     var body: some View {
         let d = water.data
+        let m = app.value.metric
+        // A past day keeps the goal it had.
+        let goal = GoalHistory.saved(key)?.waterOz ?? d.goalOz
         let glasses = d.days[key]?.glasses ?? 0
         let day = d.days[key]
         Card {
@@ -17,16 +21,16 @@ struct WaterCard: View {
                     Text("Water").font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                     Button { editingGoal = true } label: {
                         HStack(spacing: 3) {
-                            Text("\(d.ounces(key)) /")
-                            Text("\(d.goalOz)").fontWeight(.semibold).foregroundColor(Theme.text)
-                            Text("oz")
+                            Text("\(Units.showWater(d.ounces(key), m).formatted()) /")
+                            Text(Units.showWater(goal, m).formatted()).fontWeight(.semibold).foregroundColor(Theme.text)
+                            Text(Units.waterUnit(m))
                             Image(systemName: "pencil").font(.system(size: 11))
                         }
                         .font(.system(size: 13)).foregroundColor(Theme.dim)
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .frame(minHeight: 28)
                     }
-                    .accessibilityLabel("Change daily water goal, now \(d.goalOz) ounces")
+                    .accessibilityLabel("Change daily water goal, now \(Units.water(goal, m))")
                 }
                 Spacer(minLength: 4)
                 Button { water.removeGlass(key) } label: {
@@ -48,12 +52,12 @@ struct WaterCard: View {
                 }
                 .accessibilityLabel("Add a glass")
             }
-            Bar(fraction: min(1, Double(d.ounces(key)) / Double(max(d.goalOz, 1))), color: Theme.blue, height: 8)
+            Bar(fraction: min(1, Double(d.ounces(key)) / Double(max(goal, 1))), color: Theme.blue, height: 8)
             if let at = day?.lastAt {
                 Text("Last glass \(Theme.clock(at))\(day?.lastFromTap == true ? ", from a double-tap on the band" : ""). Tap the goal to change it.")
                     .font(.system(size: 12)).foregroundColor(Theme.dim)
             } else {
-                Text("Tap + for each \(d.glassOz) oz glass, or double-tap the band. Tap the goal to change it.")
+                Text("Tap + for each \(Units.water(d.glassOz, m)) glass, or double-tap the band. Tap the goal to change it.")
                     .font(.system(size: 12)).foregroundColor(Theme.dim)
             }
         }
@@ -74,20 +78,25 @@ struct WaterCard: View {
 /// Water goal and glass size, used in Settings, Meals and from the water card.
 struct WaterSection: View {
     @ObservedObject private var water = WaterStore.shared
+    @ObservedObject private var app = SettingsStore.shared
 
     var body: some View {
+        let m = app.value.metric
         Section {
             Stepper(value: Binding(get: { water.goalOz }, set: { water.goalOz = $0 }), in: WaterData.goalRange, step: 8) {
-                HStack { Text("Daily goal"); Spacer(); Text("\(water.goalOz) oz").fontWeight(.semibold) }
+                HStack { Text("Daily goal"); Spacer(); Text(Units.water(water.goalOz, m)).fontWeight(.semibold) }
             }
             Stepper(value: Binding(get: { water.glassOz }, set: { water.glassOz = $0 }), in: WaterData.glassRange, step: 2) {
-                HStack { Text("Glass size"); Spacer(); Text("\(water.glassOz) oz").fontWeight(.semibold) }
+                HStack { Text("Glass size"); Spacer(); Text(Units.water(water.glassOz, m)).fontWeight(.semibold) }
             }
         } header: {
             Text("Water")
         } footer: {
-            Text("The goal moves in 8 oz steps, the glass in 2 oz steps. A double-tap on the band, or + on the water card, adds one glass.")
+            Text(m ? "The goal moves in steps of about 240 ml, the glass in steps of about 60 ml. A double-tap on the band, or + on the water card, adds one glass."
+                 : "The goal moves in 8 oz steps, the glass in 2 oz steps. A double-tap on the band, or + on the water card, adds one glass.")
         }
+        .task { await GoalHistory.freezePast() }
+        PastDaysSection()
     }
 }
 
@@ -116,7 +125,7 @@ struct DoubleTapView: View {
                 Text("Tap the band twice, quickly")
             } footer: {
                 Text(water.tapAction == .doses ? "A double-tap checks off the group whose reminder went off in the last hour, or the next one if it's due within 30 minutes. If nothing is due, the tap does nothing."
-                     : "One tap adds one glass (\(water.glassOz) oz). Glass size and your daily water goal are in Settings, Meals.")
+                     : "One tap adds one glass (\(Units.water(water.glassOz, Units.metric))). Glass size and your daily water goal are in Settings, Meals.")
             }
             if let at = water.data.lastTapAt, let act = water.data.lastTapAction {
                 Section("Last tap") {

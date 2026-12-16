@@ -80,6 +80,8 @@ final class Recorder: NSObject, ObservableObject {
         ClosedReminder.cancel()
         BandCapture.shared.restageIfRulesChanged()
         StageCalibration.runInBackground()
+        // Past days keep the goals they had, whatever changes later.
+        Task { await GoalHistory.freezePast() }
         central = CBCentralManager(delegate: self, queue: .main,
                                    options: [CBCentralManagerOptionRestoreIdentifierKey: "heartlog.central"])
         if let s = session {

@@ -253,7 +253,7 @@ final class NotifyEngine {
             if now >= woke, NotifyRules.waterDue(now: nowMs, lastGlass: lastGlass, lastReminder: state.lastWaterReminder,
                                                   wokeAt: Int64(woke.timeIntervalSince1970 * 1000), everyHours: s.waterEveryHours) {
                 let w = WaterStore.shared
-                if send(s.water, id: "water", title: "Time for water", body: "\(w.data.label(todayKey)) so far today.") {
+                if send(s.water, id: "water", title: "Time for water", body: "\(Units.showWater(w.data.ounces(todayKey), Units.metric).formatted()) / \(Units.water(w.data.goalOz, Units.metric)) so far today.") {
                     NotifyStore.shared.changeState { $0.lastWaterReminder = nowMs }
                 }
             }

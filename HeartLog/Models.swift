@@ -22,6 +22,8 @@ struct AppSettings: Codable, Equatable {
     var alarmOn = true
     var serbianGreeting = false
     var morningSummary = true
+    /// Metric (kg, cm, ml) instead of US customary (lb, in, oz).
+    var metric = false
 
     init() {}
 
@@ -41,6 +43,7 @@ struct AppSettings: Codable, Equatable {
         alarmOn = try c.decodeIfPresent(Bool.self, forKey: .alarmOn) ?? true
         serbianGreeting = try c.decodeIfPresent(Bool.self, forKey: .serbianGreeting) ?? false
         morningSummary = try c.decodeIfPresent(Bool.self, forKey: .morningSummary) ?? true
+        metric = try c.decodeIfPresent(Bool.self, forKey: .metric) ?? false
     }
 
     var zoneBounds: [Int] { Metrics.zoneBounds(maxHR: maxHR, resting: restingForZones) }

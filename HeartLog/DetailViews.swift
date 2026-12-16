@@ -390,7 +390,7 @@ struct CaloriesDetailView: View {
                 guard let x = cal.date(byAdding: .day, value: -i, to: d) else { return nil }
                 return (x, DayEngine.shared.record(x, settings: settings)?.calories)
             }
-            let g = MealStore.goal(settings: mealSettings, appSettings: settings).calories
+            let g = GoalHistory.saved(DayEngine.shared.key(d))?.calories ?? MealStore.goal(settings: mealSettings, appSettings: settings).calories
             return (rec, hours, rest, w, g)
         }.value
         guard d == day else { return }

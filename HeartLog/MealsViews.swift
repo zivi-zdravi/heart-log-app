@@ -25,6 +25,8 @@ struct MealsView: View {
     @ObservedObject private var nav = AppNav.shared
     private var day: Date { nav.day }
     @State private var goal: MealStore.Goal?
+    /// A past day's own goals, saved when the day was over.
+    @State private var pastGoals: DayGoals?
     @State private var burned: Double?
     @State private var setup = false
     @State private var editingGoal = false
@@ -106,13 +108,14 @@ struct MealsView: View {
     }
 
     private func reload() async {
+        pastGoals = GoalHistory.saved(key)
         goal = await GoalLoader.load()
         burned = await DayLoader.load(day)?.calories
     }
 
     private var summary: some View {
         let t = store.total(key)
-        let g = goal?.calories
+        let g = pastGoals?.calories ?? goal?.calories
         return Card(accent: Theme.green) {
             HStack(alignment: .firstTextBaseline) {
                 Text(cal(t.kcal)).font(Theme.display(34)).foregroundColor(Theme.text)
@@ -135,7 +138,8 @@ struct MealsView: View {
                     .font(.system(size: 13)).foregroundColor(Theme.dim)
             }
             if let g {
-                MacroView(eaten: t, targets: MacroMath.targets(calories: g, weightKg: SettingsStore.shared.value.weightKg, settings: store.settings),
+                MacroView(eaten: t, targets: pastGoals.map { MacroTargets(protein: $0.protein, carbs: $0.carbs, fat: $0.fat) }
+                            ?? MacroMath.targets(calories: g, weightKg: SettingsStore.shared.value.weightKg, settings: store.settings),
                           style: store.settings.macroStyle, goal: g)
                     .padding(.top, 4)
             } else {
@@ -224,6 +228,7 @@ struct GoalView: View {
     @State private var automatic = true
     @State private var manual = 2000
     @State private var goal: MealStore.Goal?
+    @State private var askPast = false
 
     private var shown: Int { automatic ? (goal?.calories ?? manual) : manual }
 
@@ -267,7 +272,14 @@ struct GoalView: View {
                             Button("Go back to the automatic goal") { automatic = true }.font(.system(size: 14, weight: .semibold)).foregroundColor(Theme.blue).frame(minHeight: 44)
                         }
                     }
-                    Button(firstTime ? "Start logging" : "Save") { save() }.buttonStyle(TintButton(color: Theme.green)).padding(.top, 8)
+                    Button(firstTime ? "Start logging" : "Save") { trySave() }.buttonStyle(TintButton(color: Theme.green)).padding(.top, 8)
+                        .confirmationDialog("Change your goal?", isPresented: $askPast, titleVisibility: .visible) {
+                            Button("From today on") { Task { await save(past: false) } }
+                            Button("Also change past days") { Task { await save(past: true) } }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("From today on keeps your history judged against the goals you had then.")
+                        }
                 }
                 .padding(20)
             }
@@ -285,6 +297,7 @@ struct GoalView: View {
             manual = s.manualGoal
         }
         .task { await recalc() }
+        .task { await GoalHistory.freezePast() }
     }
 
     private var explain: String {
@@ -317,13 +330,31 @@ struct GoalView: View {
         if goal?.usualBurn == nil && automatic { manual = goal?.calories ?? manual }
     }
 
-    private func save() {
+    private var edited: MealSettings {
         var s = store.settings
         s.setUp = true
         s.aim = aim
         s.automatic = automatic && goal?.usualBurn != nil
         s.manualGoal = automatic ? (goal?.calories ?? manual) : manual
-        store.settings = s
+        return s
+    }
+
+    private func trySave() {
+        let old = store.settings
+        let new = edited
+        if firstTime || (old.aim == new.aim && old.automatic == new.automatic && old.manualGoal == new.manualGoal) {
+            store.settings = new
+            dismiss()
+        } else {
+            askPast = true
+        }
+    }
+
+    /// Past days keep the goals they had unless "Also change past days" was chosen.
+    private func save(past: Bool) async {
+        await GoalHistory.freezePast()
+        store.settings = edited
+        if past { await GoalHistory.applyToPast() }
         dismiss()
     }
 }
@@ -1159,6 +1190,7 @@ struct MacroSettingsView: View {
                 Text(store.settings.macrosAutomatic ? "Starting points only, not medical advice. Anyone with a health condition should follow their doctor's targets."
                      : "Drag to set percentages; they always add up to 100. Grams follow your calorie goal.")
             }
+            PastDaysSection()
             Section("Chart style") {
                 Picker("Chart style", selection: $store.settings.macroStyle) {
                     ForEach(MacroStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -1169,6 +1201,7 @@ struct MacroSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.bg.ignoresSafeArea())
         .navigationTitle("Macro targets")
+        .task { await GoalHistory.freezePast() }
     }
 
     private func targetRow(_ name: String, _ g: Int, _ c: Color) -> some View {
