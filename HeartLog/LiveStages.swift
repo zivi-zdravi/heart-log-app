@@ -35,7 +35,7 @@ enum LiveStages {
         guard wake - onset >= 3_600_000 else { return nil }
         let secs = seconds(samples.filter { $0.t >= onset && $0.t < wake })
         guard secs.count >= 1800 else { return nil }
-        return BandNight.stages(secs, fallback: (onset / 1000, wake / 1000))
+        return BandNight.stages(secs, fallback: (onset / 1000, wake / 1000), tuning: StageCalibration.tuning)
     }
 
     /// The night's live stages for a wake day, saved once the night is over
@@ -69,6 +69,12 @@ enum LiveStages {
         return (v[0], v[1])
     }
 
+    /// After new settings, every live night is staged again.
+    static func forgetTriedWindows() {
+        windowsLock.lock(); defer { windowsLock.unlock() }
+        UserDefaults.standard.removeObject(forKey: windowsKey)
+    }
+
     private static func setTriedWindow(_ key: String, _ w: (onset: Int64, wake: Int64)) {
         windowsLock.lock(); defer { windowsLock.unlock() }
         var all = (UserDefaults.standard.dictionary(forKey: windowsKey) as? [String: String]) ?? [:]
@@ -79,77 +85,71 @@ enum LiveStages {
     // MARK: Checking against band nights
 
     /// For each night the band staged, stages the same span from the live
-    /// readings alone and compares the two, 30 seconds at a time.
+    /// readings alone and compares the two, 30 seconds at a time, with the
+    /// standard settings and with this person's calibrated ones.
     static func comparisonReport() -> String {
-        let nights = BandHistoryStore.shared.own.values
-            .filter { $0.source == "zdravlje" && !($0.stages ?? []).isEmpty }
-            .sorted { $0.day < $1.day }
-        guard !nights.isEmpty else { return "No band-measured nights to compare with." }
+        let all = StageCalibration.bandNights()
+        guard !all.isEmpty else { return "No band-measured nights to compare with." }
+        let cal = StageCalibration.current
+        let mine = StageCalibration.tuning
         var lines = ["HEART RATE ONLY vs BAND STAGES",
                      "Same span each night. Band stages used heart rate, beat timing and movement; the estimate uses only the live heart rate and beat timing.",
                      ""]
-        var totals = (both: 0, same: 0, sleepWakeSame: 0, nights: 0, skipped: 0)
-        var minutesBand: [BandStage.Kind: Double] = [:], minutesLive: [BandStage.Kind: Double] = [:]
-        for d in nights {
-            guard let band = d.stages, let start = band.first?.start, let end = band.last?.end else { continue }
-            let samples = Store.shared.readSamples(from: start, to: end)
-            guard let live = stage(samples, onset: start, wake: end) else {
-                lines.append("\(d.day): not enough live heart rate to estimate")
-                totals.skipped += 1
-                continue
-            }
-            let c = compare(band: band, live: live, from: start, to: end)
-            guard c.both > 0 else {
-                lines.append("\(d.day): no overlap")
-                totals.skipped += 1
-                continue
-            }
-            totals.both += c.both; totals.same += c.same; totals.sleepWakeSame += c.sleepWakeSame; totals.nights += 1
-            let bm = BandDay(day: "", source: "", stages: band).stageMinutes
-            let lm = BandDay(day: "", source: "", stages: live).stageMinutes
-            for (k, v) in bm { minutesBand[k, default: 0] += v }
-            for (k, v) in lm { minutesLive[k, default: 0] += v }
-            lines.append("\(d.day): same stage \(pct(c.same, c.both)), asleep vs awake \(pct(c.sleepWakeSame, c.both)), live coverage \(pct(c.both, c.epochs))")
-            lines.append("  band:     \(mins(bm))")
-            lines.append("  estimate: \(mins(lm))")
+        if let c = cal, c.tuning != .standard {
+            lines.append("Your settings, learned from \(c.nights) of your band nights on \(c.at.formatted(date: .abbreviated, time: .omitted)):")
+            lines.append("  " + describe(mine))
+        } else if let c = cal {
+            lines.append("Standard settings: \(c.nights) usable band nights, and the standard settings matched best or there were fewer than \(StageCalibration.minNights).")
+        } else {
+            lines.append("Standard settings: not calibrated yet.")
         }
         lines.append("")
-        if totals.nights > 0 {
-            let n = Double(totals.nights)
-            lines.append("ALL \(totals.nights) NIGHTS" + (totals.skipped > 0 ? " (\(totals.skipped) skipped)" : ""))
-            lines.append("Same stage: \(pct(totals.same, totals.both))")
-            lines.append("Asleep vs awake agree: \(pct(totals.sleepWakeSame, totals.both))")
-            lines.append("Average night, band:     \(mins(minutesBand.mapValues { $0 / n }))")
-            lines.append("Average night, estimate: \(mins(minutesLive.mapValues { $0 / n }))")
-            lines.append("For reference, picking stages at random would agree about 25 to 35 percent of the time.")
-        } else {
-            lines.append("None of the band nights had enough live heart rate to compare.")
+        var usable: [StageCalibration.Night] = []
+        for d in all {
+            guard let n = StageCalibration.night(d) else {
+                lines.append("\(d.day): not enough live heart rate to estimate")
+                continue
+            }
+            let t = StageCalibration.tally(n, mine)
+            let low = n.coverage < StageCalibration.minCoverage
+            if !low { usable.append(n) }
+            lines.append("\(d.day): same stage \(pct(t.same, t.both)), asleep vs awake \(pct(t.sleepWakeSame, t.both)), live coverage \(pct(Int(n.coverage * 100), 100))" + (low ? " (too little to learn from)" : ""))
+            lines.append("  band:     \(mins(t.bandMin))")
+            lines.append("  estimate: \(mins(t.liveMin))")
         }
+        lines.append("")
+        guard !usable.isEmpty else {
+            lines.append("None of the band nights had enough live heart rate to compare.")
+            return lines.joined(separator: "\n")
+        }
+        let n = Double(usable.count)
+        let std = StageCalibration.tally(usable, .standard)
+        let you = StageCalibration.tally(usable, mine)
+        lines.append("\(usable.count) NIGHTS WITH GOOD LIVE COVERAGE")
+        lines.append("Band average:      \(mins(std.bandMin.mapValues { $0 / n }))")
+        lines.append("Standard settings: same stage \(pct(std.same, std.both)), asleep vs awake \(pct(std.sleepWakeSame, std.both))")
+        lines.append("  \(mins(std.liveMin.mapValues { $0 / n }))")
+        if mine != .standard {
+            lines.append("Your settings:     same stage \(pct(you.same, you.both)), asleep vs awake \(pct(you.sleepWakeSame, you.both))")
+            lines.append("  \(mins(you.liveMin.mapValues { $0 / n }))")
+        }
+        // Settings learned on half the nights and tested on the other half,
+        // so the check isn't marking its own homework.
+        let a = usable.enumerated().filter { $0.offset % 2 == 0 }.map(\.element)
+        let b = usable.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
+        if a.count >= 3 && b.count >= 3 {
+            var cross = StageCalibration.tally(a, StageCalibration.best(b).tuning)
+            cross.add(StageCalibration.tally(b, StageCalibration.best(a).tuning))
+            lines.append("Fair test (learned on half the nights, checked on the other half): same stage \(pct(cross.same, cross.both)), asleep vs awake \(pct(cross.sleepWakeSame, cross.both))")
+            lines.append("  \(mins(cross.liveMin.mapValues { $0 / n }))")
+        }
+        lines.append("For reference, picking stages at random would agree about 25 to 35 percent of the time.")
         return lines.joined(separator: "\n")
     }
 
-    static func compare(band: [BandStage], live: [BandStage], from: Int64, to: Int64)
-        -> (epochs: Int, both: Int, same: Int, sleepWakeSame: Int) {
-        func kind(_ list: [BandStage], _ t: Int64) -> BandStage.Kind? {
-            var lo = 0, hi = list.count
-            while lo < hi {
-                let m = (lo + hi) / 2
-                if list[m].end <= t { lo = m + 1 } else { hi = m }
-            }
-            return lo < list.count && list[lo].start <= t ? list[lo].kind : nil
-        }
-        var epochs = 0, both = 0, same = 0, sw = 0
-        var t = from + 15_000
-        while t < to {
-            epochs += 1
-            if let b = kind(band, t), let l = kind(live, t) {
-                both += 1
-                if b == l { same += 1 }
-                if (b == .wake) == (l == .wake) { sw += 1 }
-            }
-            t += 30_000
-        }
-        return (epochs, both, same, sw)
+    static func describe(_ t: CardioStager.Tuning) -> String {
+        let a = t.arousalMin == t.arousalMin.rounded() ? "\(Int(t.arousalMin))" : String(format: "%.1f", t.arousalMin)
+        return "awake when heart rate rises \(a)+ bpm (or \(String(format: "%.2f", t.arousalSdScale)) of the usual spread) above your sleeping level; REM cut \(String(format: "%.1f", t.remCut)); short wake-ups " + (t.bridgeWake ? "folded into sleep" : "kept")
     }
 
     private static func pct(_ a: Int, _ b: Int) -> String { b == 0 ? "--" : "\(Int((Double(a) / Double(b) * 100).rounded()))%" }

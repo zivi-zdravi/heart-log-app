@@ -285,4 +285,33 @@ final class BandNightTests: XCTestCase {
         inner[10] = 10
         XCTAssertNil(BatteryPackLevel.percent(inner))
     }
+
+    func testStandardTuningMatchesOpenStrapCutoffs() {
+        let t = CardioStager.Tuning.standard
+        XCTAssertEqual(t.arousalMin, 6)
+        XCTAssertEqual(t.arousalSdScale, 1)
+        XCTAssertEqual(t.remCut, CardioStager.remCut)
+        XCTAssertTrue(t.bridgeWake)
+    }
+
+    /// A heart-rate-only night (no movement): a lower wake threshold finds at
+    /// least as much wake, and the standard settings give the same result
+    /// whether called through classify or prepare and decide.
+    func testTuningOnlyChangesDecisions() {
+        let n = 400
+        var hr = [Double](repeating: 55, count: n)
+        for e in stride(from: 40, to: n, by: 60) { for k in e..<min(n, e + 6) { hr[k] = 63 } }
+        let flat = [Double](repeating: 0, count: n)
+        let nan = [Double](repeating: .nan, count: n)
+        let hrSd = [Double](repeating: 1, count: n)
+        let std = CardioStager.classify(motion: flat, hr: hr, hrSd: hrSd, rmssd: nan, lfhf: nan, rk: nan, sdnn: nan)!
+        let p = CardioStager.prepare(motion: flat, hr: hr, hrSd: hrSd, rmssd: nan, lfhf: nan, rk: nan, sdnn: nan)!
+        XCTAssertEqual(CardioStager.decide(p, tuning: .standard), std)
+        var keen = CardioStager.Tuning.standard
+        keen.arousalMin = 2
+        keen.arousalSdScale = 0.5
+        keen.bridgeWake = false
+        let k = CardioStager.decide(p, tuning: keen)
+        XCTAssertGreaterThanOrEqual(k.stages.filter { $0 == .wake }.count, std.stages.filter { $0 == .wake }.count)
+    }
 }

@@ -107,10 +107,11 @@ enum BandNight {
     }
 
     /// Stage blocks for a night (Unix ms), or nil when it can't be staged.
-    static func stages(_ secs: Seconds, fallback: (start: Int64, end: Int64)? = nil) -> [BandStage]? {
+    static func stages(_ secs: Seconds, fallback: (start: Int64, end: Int64)? = nil,
+                       tuning: CardioStager.Tuning = .standard) -> [BandStage]? {
         guard let w = window(secs) ?? fallback else { return nil }
         let inp = input(secs, from: w.start, to: w.end)
-        guard let r = CardioStager.stage(inp) else { return nil }
+        guard let r = CardioStager.stage(inp, tuning: tuning) else { return nil }
         var out: [BandStage] = []
         for e in r.stages.indices {
             let i = e * CardioStager.epochSec

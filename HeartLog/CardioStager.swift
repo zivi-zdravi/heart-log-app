@@ -26,6 +26,29 @@ enum CardioStager {
         var runStarts: [Int]        // sample indices where a new run begins (multiples of 30)
     }
 
+    /// The decision settings that can be tuned per person. `standard` is
+    /// OpenStrap's, which band nights always use. Heart-rate-only nights
+    /// (no movement) use the person's calibrated settings when there are any.
+    struct Tuning: Codable, Equatable {
+        /// Wake when heart rate is this far above the local sleeping median
+        /// (at least `arousalMin` bpm, or `arousalSdScale` local SDs).
+        var arousalMin: Double = 6
+        var arousalSdScale: Double = 1
+        /// REM score needed to call REM.
+        var remCut: Double = 0.5
+        /// Fold brief wake bouts inside sleep back into sleep.
+        var bridgeWake: Bool = true
+
+        static let standard = Tuning()
+    }
+
+    /// Per-epoch features, the costly part, worked out once per night.
+    struct Features {
+        var motion: [Double], hr: [Double], hrSd: [Double], rmssd: [Double]
+        var lfhf: [Double], rk: [Double], sdnn: [Double]
+        var segmentStarts: [Int]
+    }
+
     static let epochSec = 30
     static let minHrCoverage = 0.5
     static let remCut = 0.5
@@ -73,7 +96,13 @@ enum CardioStager {
 
     // MARK: Staging
 
-    static func stage(_ input: Input) -> Result? {
+    static func stage(_ input: Input, tuning: Tuning = .standard) -> Result? {
+        guard let f = features(input) else { return nil }
+        return classify(motion: f.motion, hr: f.hr, hrSd: f.hrSd, rmssd: f.rmssd, lfhf: f.lfhf, rk: f.rk, sdnn: f.sdnn,
+                        segmentStarts: f.segmentStarts, tuning: tuning)
+    }
+
+    static func features(_ input: Input) -> Features? {
         let n = min(input.hr.count, input.gravity.count, input.tsMs.count)
         let perEpoch = epochSec // 1 Hz
         let nEpoch = n / perEpoch
@@ -119,7 +148,7 @@ enum CardioStager {
             if let v = r.lfhf { lfhf[e] = v }
             if let v = r.rk { rk[e] = v }
         }
-        return classify(motion: motion, hr: hr, hrSd: hrSd, rmssd: rmssd, lfhf: lfhf, rk: rk, sdnn: sdnn, segmentStarts: segStarts)
+        return Features(motion: motion, hr: hr, hrSd: hrSd, rmssd: rmssd, lfhf: lfhf, rk: rk, sdnn: sdnn, segmentStarts: segStarts)
     }
 
     static func segments(_ starts: [Int], _ nEpoch: Int) -> (lo: [Int], hi: [Int]) {
@@ -234,7 +263,26 @@ enum CardioStager {
     // MARK: Decision layer
 
     static func classify(motion: [Double], hr: [Double], hrSd: [Double], rmssd: [Double], lfhf: [Double], rk: [Double],
-                         sdnn: [Double], segmentStarts: [Int] = []) -> Result? {
+                         sdnn: [Double], segmentStarts: [Int] = [], tuning: Tuning = .standard) -> Result? {
+        prepare(motion: motion, hr: hr, hrSd: hrSd, rmssd: rmssd, lfhf: lfhf, rk: rk, sdnn: sdnn, segmentStarts: segmentStarts)
+            .map { decide($0, tuning: tuning) }
+    }
+
+    /// Everything the decision needs that doesn't depend on the tuning.
+    struct Prepared {
+        var nEpoch: Int
+        var seg: (lo: [Int], hi: [Int])
+        var hr: [Double]
+        var hrMedLocal: [Double]
+        var hrSdLocal: [Double]
+        var hrP25: [Double]
+        var bigMove: [Bool]
+        var remScore: [Double?]
+        var deepScore: [Double?]
+    }
+
+    static func prepare(motion: [Double], hr: [Double], hrSd: [Double], rmssd: [Double], lfhf: [Double], rk: [Double],
+                        sdnn: [Double], segmentStarts: [Int] = []) -> Prepared? {
         let nEpoch = [motion.count, hr.count, hrSd.count, rmssd.count, lfhf.count, rk.count, sdnn.count].min() ?? 0
         guard nEpoch >= 3 else { return nil }
         let seg = segments(segmentStarts, nEpoch)
@@ -256,7 +304,7 @@ enum CardioStager {
         // Local HR baselines over a 90-minute half window.
         let half = 180
         var hrMedLocal = [Double](repeating: hrMedGlobal, count: nEpoch)
-        var hrArousal = [Double](repeating: hrMedGlobal + 6, count: nEpoch)
+        var hrSdLocal = [Double](repeating: 6, count: nEpoch)
         var hrP25 = [Double](repeating: hrMedGlobal, count: nEpoch)
         for e in 0..<nEpoch {
             let lo = max(0, e - half), hi = min(nEpoch, e + half + 1)
@@ -266,7 +314,7 @@ enum CardioStager {
             win.sort()
             if let m = percentileSorted(win, 50) {
                 hrMedLocal[e] = m
-                hrArousal[e] = m + max(6, sd ?? 6)
+                hrSdLocal[e] = sd ?? 6
                 hrP25[e] = percentileSorted(win, 25) ?? m
             }
         }
@@ -277,14 +325,9 @@ enum CardioStager {
         let lfhfScale = RobustScale.of(sleepLfhf), rkScale = RobustScale.of(sleepRk)
         let sdnnScale = RobustScale.of(sleepSdnn), hrSdScale = RobustScale.of(sleepHrSd)
 
-        var stages = [Stage](repeating: .wake, count: nEpoch)
-        var deep = [Bool](repeating: false, count: nEpoch)
+        var remScores = [Double?](repeating: nil, count: nEpoch)
+        var deepScores = [Double?](repeating: nil, count: nEpoch)
         for e in 0..<nEpoch {
-            let hrUp = !hr[e].isNaN && hr[e] >= hrArousal[e]
-            let bigPrev = e > seg.lo[e] && bigMove(e - 1)
-            let bigMoveWake = bigMove(e) && ((!hr[e].isNaN && hr[e] >= hrMedLocal[e]) || bigPrev)
-            if hrUp || bigMoveWake { stages[e] = .wake; continue }
-
             let rkZ = (sleepRk.count >= 4 && !rk[e].isNaN) ? rkScale?.z(rk[e]) : nil
             let sdnnZ = (sleepSdnn.count >= 4 && !sdnn[e].isNaN) ? sdnnScale?.z(sdnn[e]) : nil
             let lfhfZ = (sleepLfhf.count >= 4 && !lfhf[e].isNaN) ? lfhfScale?.z(lfhf[e]) : nil
@@ -294,15 +337,33 @@ enum CardioStager {
                 for (z, w) in terms { guard let z, !z.isNaN else { continue }; num += z * w; den += abs(w) }
                 return den == 0 ? nil : num / den
             }
-            let remScore = score([(rkZ, wRem.rk), (sdnnZ, wRem.sdnn), (hrSdZ, wRem.hrSd), (lfhfZ, wRem.lfhf)])
-            let deepScore = score([(rkZ, -wDeep.rk), (hrSdZ, -wDeep.hrSd), (sdnnZ, -wDeep.sdnn), (lfhfZ, -wDeep.lfhf)])
-            let atonia = !bigMove(e)
-            let hrTowardWake = !hr[e].isNaN && hr[e] >= hrP25[e]
-            if let r = remScore, r > remCut, atonia, hrTowardWake {
+            remScores[e] = score([(rkZ, wRem.rk), (sdnnZ, wRem.sdnn), (hrSdZ, wRem.hrSd), (lfhfZ, wRem.lfhf)])
+            deepScores[e] = score([(rkZ, -wDeep.rk), (hrSdZ, -wDeep.hrSd), (sdnnZ, -wDeep.sdnn), (lfhfZ, -wDeep.lfhf)])
+        }
+        return Prepared(nEpoch: nEpoch, seg: seg, hr: hr, hrMedLocal: hrMedLocal, hrSdLocal: hrSdLocal, hrP25: hrP25,
+                        bigMove: (0..<nEpoch).map(bigMove), remScore: remScores, deepScore: deepScores)
+    }
+
+    /// The per-epoch decisions and clean-up passes. Cheap, so calibration can
+    /// try many settings against the same prepared night.
+    static func decide(_ p: Prepared, tuning: Tuning) -> Result {
+        let nEpoch = p.nEpoch, seg = p.seg, hr = p.hr
+        var stages = [Stage](repeating: .wake, count: nEpoch)
+        var deep = [Bool](repeating: false, count: nEpoch)
+        for e in 0..<nEpoch {
+            let arousal = p.hrMedLocal[e] + max(tuning.arousalMin, tuning.arousalSdScale * p.hrSdLocal[e])
+            let hrUp = !hr[e].isNaN && hr[e] >= arousal
+            let bigPrev = e > seg.lo[e] && p.bigMove[e - 1]
+            let bigMoveWake = p.bigMove[e] && ((!hr[e].isNaN && hr[e] >= p.hrMedLocal[e]) || bigPrev)
+            if hrUp || bigMoveWake { stages[e] = .wake; continue }
+
+            let atonia = !p.bigMove[e]
+            let hrTowardWake = !hr[e].isNaN && hr[e] >= p.hrP25[e]
+            if let r = p.remScore[e], r > tuning.remCut, atonia, hrTowardWake {
                 stages[e] = .rem
             } else {
                 stages[e] = .nrem
-                deep[e] = (deepScore ?? -.infinity) > deepCut
+                deep[e] = (p.deepScore[e] ?? -.infinity) > deepCut
             }
         }
 
@@ -312,7 +373,7 @@ enum CardioStager {
             let hi = seg.hi[lo]
             var part = Array(stages[lo..<hi])
             modeFilter(&part)
-            websterRescore(&part)
+            if tuning.bridgeWake { websterRescore(&part) }
             consolidate(&part)
             sm += part
             lo = hi

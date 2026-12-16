@@ -79,6 +79,7 @@ final class Recorder: NSObject, ObservableObject {
         PhoneUse.appOnScreen = !background
         ClosedReminder.cancel()
         BandCapture.shared.restageIfRulesChanged()
+        StageCalibration.runInBackground()
         central = CBCentralManager(delegate: self, queue: .main,
                                    options: [CBCentralManagerOptionRestoreIdentifierKey: "heartlog.central"])
         if let s = session {
