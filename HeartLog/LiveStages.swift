@@ -46,13 +46,34 @@ enum LiveStages {
         if let own = store.own[key], own.source != source, !(own.stages ?? []).isEmpty { return nil }
         if !(store.imported[key]?.stages ?? []).isEmpty { return nil }
         guard let w = window ?? SleepMath.detect(night).map({ (onset: $0.onset, wake: $0.wake) }), now - w.wake >= 20 * 60_000 else { return nil }
-        if let saved = store.own[key], saved.source == source, let st = saved.stages, let first = st.first, let last = st.last,
-           abs(first.start - w.onset) <= 5 * 60_000, abs(last.end - w.wake) <= 5 * 60_000 {
-            return st
+        // Staging takes a few seconds, and today's numbers are worked out
+        // every minute: only stage again when the night's span has moved.
+        let saved = store.own[key].flatMap { $0.source == source ? $0.stages : nil }
+        if let tried = triedWindow(key), abs(tried.onset - w.onset) <= 5 * 60_000, abs(tried.wake - w.wake) <= 5 * 60_000 {
+            return saved
         }
-        guard let st = stage(night, onset: w.onset, wake: w.wake) else { return nil }
-        store.setOwn(BandDay(day: key, source: source, stages: st))
-        return st
+        let st = stage(night, onset: w.onset, wake: w.wake)
+        setTriedWindow(key, w)
+        if let st { store.setOwn(BandDay(day: key, source: source, stages: st)) }
+        return st ?? saved
+    }
+
+    /// The span last staged for each wake day (or tried without enough heart rate).
+    private static let windowsKey = "liveStageWindows"
+    private static let windowsLock = NSLock()
+
+    private static func triedWindow(_ key: String) -> (onset: Int64, wake: Int64)? {
+        windowsLock.lock(); defer { windowsLock.unlock() }
+        guard let all = UserDefaults.standard.dictionary(forKey: windowsKey) as? [String: String],
+              let v = all[key]?.split(separator: ",").compactMap({ Int64($0) }), v.count == 2 else { return nil }
+        return (v[0], v[1])
+    }
+
+    private static func setTriedWindow(_ key: String, _ w: (onset: Int64, wake: Int64)) {
+        windowsLock.lock(); defer { windowsLock.unlock() }
+        var all = (UserDefaults.standard.dictionary(forKey: windowsKey) as? [String: String]) ?? [:]
+        all[key] = "\(w.onset),\(w.wake)"
+        UserDefaults.standard.set(all, forKey: windowsKey)
     }
 
     // MARK: Checking against band nights
