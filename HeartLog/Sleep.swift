@@ -128,10 +128,13 @@ enum SleepMath {
         // hour, on the phone) splits the night in two, and only the longer half
         // was kept (Dec 20, 2026: midnight to 4 AM was lost). Join neighbouring
         // blocks of at least an hour of settled heart rate across up to two hours.
-        var lo = i, hi = i
-        while lo > 0, blocks[lo].start - blocks[lo - 1].end <= joinGapMinutes, blocks[lo - 1].count >= joinMinMinutes { lo -= 1 }
-        while hi < blocks.count - 1, blocks[hi + 1].start - blocks[hi].end <= joinGapMinutes, blocks[hi + 1].count >= joinMinMinutes { hi += 1 }
-        let b = (start: blocks[lo].start, end: blocks[hi].end, count: blocks[lo...hi].reduce(0) { $0 + $1.count })
+        var firstBlock = i, lastBlock = i
+        while firstBlock > 0, blocks[firstBlock].start - blocks[firstBlock - 1].end <= joinGapMinutes,
+              blocks[firstBlock - 1].count >= joinMinMinutes { firstBlock -= 1 }
+        while lastBlock < blocks.count - 1, blocks[lastBlock + 1].start - blocks[lastBlock].end <= joinGapMinutes,
+              blocks[lastBlock + 1].count >= joinMinMinutes { lastBlock += 1 }
+        let b = (start: blocks[firstBlock].start, end: blocks[lastBlock].end,
+                 count: blocks[firstBlock...lastBlock].reduce(0) { $0 + $1.count })
         guard b.count >= 120 else { return nil }
         // Heart rate keeps falling through the night, so the core block starts late.
         // Extend it outward while heart rate stays settled, allowing breaks of up to 10 minutes.
