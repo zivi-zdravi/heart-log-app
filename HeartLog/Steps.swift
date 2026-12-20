@@ -20,21 +20,40 @@ final class StepsProvider: ObservableObject {
         return b.minutes >= bandMinutes ? b.steps : nil
     }
 
-    /// Steps for a day: the band's count when it has the day, otherwise the
-    /// phone (Shortcut or Apple Health). `band: false` reads the phone only.
+    /// The phone's own count for a day (live for the last 7 days, saved after that).
+    nonisolated static func phoneSteps(_ day: Date) async -> Int? {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: day)
+        let end = cal.date(byAdding: .day, value: 1, to: start) ?? start
+        let saved = PhoneStepsLog.count(start)
+        guard let live = await PhoneMotion.steps(from: start, to: end) else { return saved }
+        PhoneStepsLog.raise(live, for: start)
+        return max(live, saved ?? 0)
+    }
+
+    /// Steps for a day: the highest of the band's count, the phone's own
+    /// count and the Shortcut's last number, since each one can only fall
+    /// short (the band needs wearing, the phone needs carrying, and the
+    /// Shortcut is a snapshot from when it last ran). Apple Health is the
+    /// fallback when none of them has the day. `band: false` leaves the band out.
     func load(day: Date, band: Bool = true) async {
+        let start = Calendar.current.startOfDay(for: day)
+        var best: (count: Int, note: String, band: Bool)?
+        func offer(_ c: Int?, _ n: String, fromBand: Bool = false) {
+            if let c, c > (best?.count ?? -1) { best = (c, n, fromBand) }
+        }
+        if band { offer(await Self.bandSteps(start), "From your band", fromBand: true) }
+        offer(await Self.phoneSteps(start), "From your iPhone")
+        if let logged = StepsLog.entry(for: start) {
+            offer(logged.count, "From Shortcut, \(Date(timeIntervalSince1970: Double(logged.at) / 1000).formatted(date: .omitted, time: .shortened))")
+        }
+        if let b = best {
+            steps = b.count
+            note = b.note
+            fromBand = b.band
+            return
+        }
         fromBand = false
-        if band, let b = await Self.bandSteps(day) {
-            steps = b
-            fromBand = true
-            note = "From your band"
-            return
-        }
-        if let logged = StepsLog.entry(for: day) {
-            steps = logged.count
-            note = "From Shortcut, \(Date(timeIntervalSince1970: Double(logged.at) / 1000).formatted(date: .omitted, time: .shortened))"
-            return
-        }
         guard HKHealthStore.isHealthDataAvailable(), let type = HKObjectType.quantityType(forIdentifier: .stepCount) else {
             steps = nil
             note = "Health not available"
@@ -66,9 +85,9 @@ final class StepsProvider: ObservableObject {
 }
 
 extension StepsProvider {
-    /// Steps for each day from `from` through `to` (start-of-day dates). A day the band
-    /// recorded uses its count; otherwise the Shortcut's number, then Apple Health.
-    /// Days with nothing are left out.
+    /// Steps for each day from `from` through `to` (start-of-day dates): the
+    /// highest of Apple Health, the Shortcut, the phone's own count and the
+    /// band. Days with nothing are left out.
     static func daily(from: Date, to: Date) async -> [Date: Int] {
         let cal = Calendar.current
         let start = cal.startOfDay(for: from)
@@ -92,11 +111,13 @@ extension StepsProvider {
             }
             out = health
         }
+        // Each source can only fall short, so a day keeps its highest count.
         let logged = StepsLog.all()
         var d = start
         while d < end {
-            if let e = logged[StepsLog.key(d)] { out[d] = e.count }
-            if let b = await bandSteps(d) { out[d] = b }
+            for c in [logged[StepsLog.key(d)]?.count, await phoneSteps(d), await bandSteps(d)] {
+                if let c, c > (out[d] ?? 0) { out[d] = c }
+            }
             guard let next = cal.date(byAdding: .day, value: 1, to: d) else { break }
             d = next
         }

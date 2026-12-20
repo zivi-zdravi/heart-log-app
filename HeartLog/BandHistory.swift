@@ -191,6 +191,22 @@ enum StageMath {
         return Night(start: first.start, end: finalSleep.end, asleepMin: asleep, inBedMin: Double(last.end - first.start) / 60_000)
     }
 
+    /// For nights staged from heart rate alone (no movement), which can't see
+    /// you get up. After the first wake of 30 minutes or more that is followed
+    /// by less than 30 minutes of sleep, the rest is lying in bed or up, not
+    /// sleep: it becomes awake, and the night ends 15 minutes into that wake.
+    /// Dec 20, 2026: Katie woke at 7:30, and stray "REM" around 9:15 stretched
+    /// the night to 9:33, which wrecked the score.
+    static func trimTail(_ stages: [BandStage], longWake: Double = 30, minSleepAfter: Double = 30, keepAwake: Int64 = 15 * 60_000) -> [BandStage] {
+        let st = OpenStrapImport.merged(stages)
+        guard let idx = st.indices.first(where: { i in
+            st[i].kind == .wake && st[i].minutes >= longWake
+                && st[(i + 1)...].filter { $0.kind != .wake }.reduce(0) { $0 + $1.minutes } < minSleepAfter
+        }), idx > 0, st[..<idx].contains(where: { $0.kind != .wake }), let last = st.last else { return stages }
+        let cut = st[idx].start
+        return Array(st[..<idx]) + [BandStage(start: cut, end: min(last.end, cut + keepAwake), kind: .wake)]
+    }
+
     /// Applies a bedtime and wake time you set yourself: anything before you
     /// fell asleep or after you woke becomes awake, so the chart, the totals
     /// and the scores all follow your times.

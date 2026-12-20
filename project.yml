@@ -28,6 +28,7 @@ targets:
         UIBackgroundModes: [bluetooth-central]
         NSHealthShareUsageDescription: Heart Log reads your step count from Apple Health. It never writes to Health.
         UIAppFonts: [Outfit.ttf]
+        NSMotionUsageDescription: Zdravlje reads your iPhone's step count and its walking detection to show your steps and spot walks you didn't log. Nothing leaves your phone.
         NSCameraUsageDescription: Zdravlje uses the camera to scan food barcodes and, when you choose, to photograph a meal for an AI estimate. Photos are not saved by Zdravlje.
         NSBluetoothAlwaysUsageDescription: Heart Log reads heart rate from your band and keeps recording while the phone is locked.
         UIFileSharingEnabled: true
@@ -58,6 +59,7 @@ targets:
       - path: HeartLog/Body.swift
       - path: HeartLog/Doses.swift
       - path: HeartLog/HRFill.swift
+      - path: HeartLog/PhoneMotion.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.zivizdravi.heartlog.tests

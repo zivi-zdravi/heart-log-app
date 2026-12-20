@@ -358,6 +358,13 @@ struct StepsSettingsView: View {
     var body: some View {
         List {
             Section {
+                settingsRow("iPhone steps", PhoneMotion.denied ? "Off" : PhoneMotion.stepsAvailable ? "On" : "Not available")
+            } footer: {
+                Text(PhoneMotion.denied
+                     ? "Turn on Motion & Fitness for Zdravlje in the iPhone's Settings, under Privacy & Security, so steps and walks come straight from your phone."
+                     : "Zdravlje reads your iPhone's own step count and walking detection directly, so the Shortcut is no longer needed. Each day keeps the highest count from your phone, the Shortcut or the band.")
+            }
+            Section {
                 settingsRow("Last update from Shortcut", StepsLog.lastUpdate.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "None yet")
                 Button("How to set up the steps Shortcut") { showHelp = true }
             } footer: {

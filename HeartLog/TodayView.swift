@@ -10,7 +10,11 @@ struct DaySummary {
     var coverage = 0.0
     var suggestions: [Metrics.Span] = []
 
-    static func compute(day: Date, settings: AppSettings, activities: [ActivityRecord]) -> DaySummary {
+    /// `phoneMoves` are walks and runs the iPhone itself noticed (PhoneMotion).
+    /// Since Dec 13, 2026 the band no longer hands over its own walk label, so
+    /// without them only heart rate above zone 1 could start a suggestion, and
+    /// an easy walk often stays below it.
+    static func compute(day: Date, settings: AppSettings, activities: [ActivityRecord], phoneMoves: [Metrics.Span] = []) -> DaySummary {
         let start = Int64(day.timeIntervalSince1970 * 1000)
         let dayEnd = Int64((Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day).timeIntervalSince1970 * 1000)
         let now = Store.nowMs()
@@ -35,6 +39,7 @@ struct DaySummary {
         }
         let taken = activities.map { (start: $0.start, end: $0.end ?? now) }
         let found = Metrics.detectActivities(samples, threshold: bounds[0]) + HRFill.moves(band.filter { $0.t * 1000 >= start })
+            + phoneMoves.filter { $0.end > start && $0.start < end }
         s.suggestions = HRFill.union(found).filter { span in
             span.end < now - 3 * 60_000 && !taken.contains { span.start < $0.end && $0.start < span.end }
         }
@@ -137,8 +142,9 @@ struct TodayView: View {
         let d = day
         let st = settings.value
         let list = acts.all
+        let moves = await PhoneMotion.moves(from: d, to: Calendar.current.date(byAdding: .day, value: 1, to: d) ?? d)
         let result = await Task.detached(priority: .userInitiated) {
-            DaySummary.compute(day: d, settings: st, activities: list)
+            DaySummary.compute(day: d, settings: st, activities: list, phoneMoves: moves)
         }.value
         let r = await DayLoader.load(d)
         // A recalculation in progress can come back empty; keep what was showing.

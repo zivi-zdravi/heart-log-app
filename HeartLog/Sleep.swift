@@ -89,7 +89,14 @@ enum SleepMath {
         return lo + max(6, 0.3 * (hi - lo))
     }
 
-    /// Finds the longest stretch of low, settled heart rate, allowing breaks of up to 45 minutes.
+    /// The longest awake break in the night that still joins the two halves, in minutes.
+    static let joinGapMinutes: Int64 = 120
+    /// Each half must have at least this many minutes of settled heart rate.
+    static let joinMinMinutes = 60
+
+    /// Finds the longest stretch of low, settled heart rate, allowing breaks of
+    /// up to 45 minutes, joined with neighbouring stretches across a longer
+    /// waking in the night.
     static func detect(_ s: [Sample]) -> SleepPeriod? {
         let avg = minuteAverages(s)
         guard let t = threshold(avg), let first = avg.keys.min(), let last = avg.keys.max() else { return nil }
@@ -97,7 +104,7 @@ enum SleepMath {
         for m in avg.keys {
             smooth[m] = median((m - 7...m + 7).compactMap { avg[$0] })
         }
-        var best: (start: Int64, end: Int64, count: Int)?
+        var blocks: [(start: Int64, end: Int64, count: Int)] = []
         var current: (start: Int64, end: Int64, count: Int)?
         var gap = 0
         for m in first...last {
@@ -109,14 +116,23 @@ enum SleepMath {
             } else if let c = current {
                 gap += 1
                 if gap > 45 {
-                    if best == nil || c.count > best!.count { best = c }
+                    blocks.append(c)
                     current = nil
                     gap = 0
                 }
             }
         }
-        if let c = current, best == nil || c.count > best!.count { best = c }
-        guard let b = best, b.count >= 120 else { return nil }
+        if let c = current { blocks.append(c) }
+        guard let i = blocks.indices.max(by: { blocks[$0].count < blocks[$1].count }) else { return nil }
+        // A waking in the night (Katie's are often around 4 AM for up to an
+        // hour, on the phone) splits the night in two, and only the longer half
+        // was kept (Dec 20, 2026: midnight to 4 AM was lost). Join neighbouring
+        // blocks of at least an hour of settled heart rate across up to two hours.
+        var lo = i, hi = i
+        while lo > 0, blocks[lo].start - blocks[lo - 1].end <= joinGapMinutes, blocks[lo - 1].count >= joinMinMinutes { lo -= 1 }
+        while hi < blocks.count - 1, blocks[hi + 1].start - blocks[hi].end <= joinGapMinutes, blocks[hi + 1].count >= joinMinMinutes { hi += 1 }
+        let b = (start: blocks[lo].start, end: blocks[hi].end, count: blocks[lo...hi].reduce(0) { $0 + $1.count })
+        guard b.count >= 120 else { return nil }
         // Heart rate keeps falling through the night, so the core block starts late.
         // Extend it outward while heart rate stays settled, allowing breaks of up to 10 minutes.
         let values = Array(avg.values)

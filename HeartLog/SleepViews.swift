@@ -76,7 +76,8 @@ struct SleepView: View {
         guard let raw = band?.stages, !raw.isEmpty else { return nil }
         let st = PhoneUse.apply(phone, to: raw)
         if let o = adjusted { return StageMath.clip(st, onset: o.onset, wake: o.wake) }
-        return st
+        // Same morning trim as DayEngine for nights staged from heart rate alone.
+        return band?.source == LiveStages.source ? StageMath.trimTail(st) : st
     }
 
     private var isToday: Bool { Calendar.current.isDateInToday(day) }

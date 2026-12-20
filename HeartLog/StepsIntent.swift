@@ -32,6 +32,29 @@ enum StepsLog {
     }
 }
 
+/// The phone's daily step totals, saved so they outlast the phone's 7 days.
+/// Keeps the highest count seen for each day.
+enum PhoneStepsLog {
+    private static var url: URL { Store.shared.dir.appendingPathComponent("phonesteps.json") }
+    private static let lock = NSLock()
+
+    static func all() -> [String: Int] {
+        lock.lock(); defer { lock.unlock() }
+        return (try? JSONDecoder().decode([String: Int].self, from: Data(contentsOf: url))) ?? [:]
+    }
+
+    static func count(_ day: Date) -> Int? { all()[StepsLog.key(day)] }
+
+    static func raise(_ count: Int, for day: Date) {
+        lock.lock(); defer { lock.unlock() }
+        var log = (try? JSONDecoder().decode([String: Int].self, from: Data(contentsOf: url))) ?? [:]
+        let k = StepsLog.key(day)
+        guard count > (log[k] ?? -1) else { return }
+        log[k] = count
+        JSONFile.write(log, to: url)
+    }
+}
+
 struct LogStepsIntent: AppIntent {
     static var title: LocalizedStringResource = "Log Steps in Zdravlje"
     static var description = IntentDescription("Saves today's step count in Zdravlje.")

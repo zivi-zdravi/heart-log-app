@@ -363,7 +363,8 @@ final class NotifyEngine {
         let acts = ActivityStore.shared.all
         let route = settings.possibleActivity
         Task.detached { [weak self] in
-            let found = DaySummary.compute(day: day, settings: settingsNow, activities: acts).suggestions
+            let moves = await PhoneMotion.moves(from: day, to: now)
+            let found = DaySummary.compute(day: day, settings: settingsNow, activities: acts, phoneMoves: moves).suggestions
             await MainActor.run {
                 guard let self else { return }
                 let nowMs = Int64(now.timeIntervalSince1970 * 1000)

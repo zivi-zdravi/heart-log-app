@@ -41,6 +41,30 @@ final class SleepTests: XCTestCase {
         XCTAssertEqual(p.wake, base + 900 * 60_000)
     }
 
+    /// Asleep at midnight, awake for an hour around 4 AM, back to sleep: one night, not the second half.
+    func testJoinsAcrossNightWaking() throws {
+        var s: [Sample] = []
+        for m in 0..<1200 {
+            let hr = m < 360 ? 75 : m < 600 ? 55 : m < 660 ? 72 : m < 810 ? 55 : 75
+            for i in 0..<20 { s.append(Sample(t: base + Int64(m) * 60_000 + Int64(i) * 3000, hr: hr, rr: [])) }
+        }
+        let p = try XCTUnwrap(SleepMath.detect(s))
+        XCTAssertEqual(p.onset, base + 360 * 60_000)
+        XCTAssertEqual(p.wake, base + 810 * 60_000)
+        XCTAssertEqual(p.asleepMin, 390, accuracy: 0.001)
+    }
+
+    /// A break longer than two hours stays split: the longer half wins.
+    func testLongBreakStaysSplit() throws {
+        var s: [Sample] = []
+        for m in 0..<1200 {
+            let hr = m < 300 ? 75 : m < 420 ? 55 : m < 600 ? 75 : m < 900 ? 55 : 75
+            for i in 0..<20 { s.append(Sample(t: base + Int64(m) * 60_000 + Int64(i) * 3000, hr: hr, rr: [])) }
+        }
+        let p = try XCTUnwrap(SleepMath.detect(s))
+        XCTAssertEqual(p.onset, base + 600 * 60_000)
+    }
+
     func testNoSleepWithoutEnoughData() {
         XCTAssertNil(SleepMath.detect(Array(night().prefix(2000))))
     }

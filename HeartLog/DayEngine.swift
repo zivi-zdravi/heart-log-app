@@ -94,7 +94,7 @@ enum Overrides {
 /// earlier days come from WHOOP history. Finished days are cached in days.json.
 final class DayEngine {
     static let shared = DayEngine()
-    static let version = 10
+    static let version = 11
 
     private struct Cache: Codable {
         var fingerprint = ""
@@ -218,9 +218,13 @@ final class DayEngine {
         // Band stages when the band handed its record over; otherwise rough
         // stages from the live heart rate alone (saved as source "live").
         var nightStages = BandHistoryStore.shared.day(k)?.stages
+        var liveNight = false
         if (nightStages ?? []).isEmpty || BandHistoryStore.shared.own[k]?.source == LiveStages.source {
             nightStages = LiveStages.night(k, night: night, window: manual.map { (onset: $0.onset, wake: $0.wake) }, now: Store.nowMs())
+            liveNight = nightStages != nil
         }
+        // Heart-rate-only nights can't see you get up; trim the morning after phone use is applied.
+        func finish(_ st: [BandStage]) -> [BandStage] { liveNight ? StageMath.trimTail(st) : st }
         if let o = manual {
             var p = SleepMath.period(night, onset: o.onset, wake: o.wake)
             // With band stages, your times trim the stages, so asleep time
@@ -233,7 +237,7 @@ final class DayEngine {
             }
             r.sleep = p
         } else if let raw = nightStages,
-                  case let st = PhoneUse.apply(PhoneUse.read(from: s0 - 6 * hour, to: s0 + 14 * hour), to: raw),
+                  case let st = finish(PhoneUse.apply(PhoneUse.read(from: s0 - 6 * hour, to: s0 + 14 * hour), to: raw)),
                   let w = StageMath.night(st) {
             // Band stages include movement, so they place bedtime and wake time
             // better than heart rate alone. Heart rate still supplies the lowest
